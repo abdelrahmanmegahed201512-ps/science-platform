@@ -6,16 +6,112 @@
 //    POST /functions/v1/book   { action: "structure", pages, known, term, grade }
 //    POST /functions/v1/book   { action: "memo", title, body, grade }
 //    POST /functions/v1/book   { action: "exam", title, body, grade }
+//    POST /functions/v1/book   { action: "ocr", pages, title, grade, term }
 //
 //  المفتاح: GEMINI_API_KEY من أسرار الدالة، أو gemini_api_key من
 //  جدول ai_config — ومش بيوصل للمتصفح في أي حالة. للمدرس بس.
+//
+//  النسخة دي = نسخة إعادة المحاولة والتبديل بين الموديلات زي ما هي،
+//  + إصلاح تغطية الاستيراد (الفصول والدروس اللي كانت بتضيع).
 // =========================================================
 
 const SB_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-const GEMINI = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+//  الموديلات: GEMINI_MODEL لو متسجل بيمشي لوحده (زي الأول)، وغير كده
+//  GEMINI_MODELS (أسماء مفصولة بفواصل) أو السلسلة الافتراضية.
+//  لو موديل عليه ضغط، بنجرب اللي بعده بدل ما النداء يفشل.
+const MODEL_CHAIN = (function () {
+  const single = (Deno.env.get("GEMINI_MODEL") ?? "").trim();
+  if (single) return [single];
+  const list = (Deno.env.get("GEMINI_MODELS") ?? "").trim();
+  const names = list ? list.split(",") : ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
+  const out: string[] = [];
+  names.forEach(function (n) {
+    const t = n.trim();
+    if (t && out.indexOf(t) < 0) out.push(t);
+  });
+  return out.length ? out : ["gemini-3.5-flash-lite"];
+})();
+const MODEL = MODEL_CHAIN[0];
+let LAST_MODEL = MODEL;
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
+function geminiUrl(model) {
+  return GEMINI_BASE + model + ":generateContent";
+}
+
+//  إعادة المحاولة: ٣ محاولات على نفس الموديل، وبعدها الموديل اللي بعده.
+const BUSY = "موديل الذكاء الاصطناعي مشغول دلوقتي (ضغط على الخدمة). جرّب تاني بعد دقيقة.";
+const QUOTA = "حد Gemini المجاني وصل حده دلوقتي. جرّب بعد شوية.";
+const MAX_TRIES = 3;
+const BACKOFF_MS = [1000, 3000, 7000];
+const WAIT_CAP_MS = 15000;
+const DEADLINE_MS = 45000;
+
+function sleep(ms) {
+  return new Promise(function (r) { setTimeout(r, ms); });
+}
+
+function retryAfterMs(res) {
+  const h = res.headers.get("retry-after");
+  if (!h) return 0;
+  const s = Number(h);
+  if (isFinite(s) && s > 0) return Math.min(s * 1000, WAIT_CAP_MS);
+  const at = Date.parse(h);
+  if (!isNaN(at)) return Math.max(0, Math.min(at - Date.now(), WAIT_CAP_MS));
+  return 0;
+}
+
+function isBusy(status, msg) {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true;
+  return /high demand|overloaded|over capacity|temporarily|unavailable|try again|resource has been exhausted|rate limit/i.test(String(msg || ""));
+}
+
+function isMissingModel(status, msg) {
+  if (status === 404) return true;
+  return status === 400 && /not found|is not supported|does not support|not available|unknown name/i.test(String(msg || ""));
+}
+
+function isTooBig(status, msg) {
+  if (status === 413) return true;
+  return /too large|too long|exceeds|exceeded|token count|maximum.*token|payload|entity too large/i.test(String(msg || ""));
+}
+
+function waitMs(attempt, extra) {
+  const base = BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)];
+  const jitter = base * (0.8 + Math.random() * 0.4);
+  return Math.min(Math.max(extra || 0, jitter), WAIT_CAP_MS);
+}
+
+function busyError(status, msg) {
+  console.error("gemini busy", MODEL_CHAIN.join(" > "), status, msg);
+  const quota = status === 429;
+  return Object.assign(new Error(quota ? QUOTA : BUSY), { status: quota ? 429 : 503, reason: quota ? "quota" : "overloaded" });
+}
+
+function replyText(data) {
+  const cand = data && data.candidates && data.candidates[0];
+  return cand && cand.content && cand.content.parts
+    ? cand.content.parts.map(function (p) { return p.text || ""; }).join("")
+    : "";
+}
+
+function replyOf(data) {
+  const cand = data && data.candidates && data.candidates[0];
+  let finish = (cand && cand.finishReason) || "";
+  if (!finish && data && data.promptFeedback && data.promptFeedback.blockReason) finish = "BLOCKED";
+  return { text: replyText(data), finish: String(finish || "") };
+}
+
+function parseReply(t) {
+  let parsed = null;
+  try { parsed = JSON.parse(t); } catch (e) {
+    const m = t.match(/\{[\s\S]*\}/);
+    if (m) { try { parsed = JSON.parse(m[0]); } catch (e2) { parsed = null; } }
+  }
+  if (!parsed) throw Object.assign(new Error("رد الذكاء الاصطناعي مش JSON صالح"), { code: "bad_json" });
+  return parsed;
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -81,68 +177,173 @@ async function gemini(key, prompt, images, opts) {
     generationConfig: {
       temperature: o.temperature != null ? o.temperature : 0.2,
       maxOutputTokens: o.maxTokens || 4096,
-      responseMimeType: "application/json"
+      /* o.raw: نص عادي بدل JSON — بيستخدمه استخراج نص الصفحات المصوّرة
+         عشان النص العربي الطويل مايتكسرش على أقواس JSON */
+      ...(o.raw ? {} : { responseMimeType: "application/json" })
     }
   };
-  const res = await fetch(GEMINI + "?key=" + encodeURIComponent(key), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  const data = await res.json().catch(function () { return null; });
-  if (!res.ok) {
-    const msg = (data && data.error && data.error.message) || ("Gemini " + res.status);
-    throw new Error(msg);
+  const payload = JSON.stringify(body);
+  const startedAt = Date.now();
+  let lastStatus = 0;
+  let lastMsg = "";
+
+  for (let m = 0; m < MODEL_CHAIN.length; m++) {
+    // عدّى وقت كفاية؟ نوقف ونقول للمدرس إن الموديل مشغول بدل ما الطلب يعلّق
+    if (m > 0 && Date.now() - startedAt > DEADLINE_MS) break;
+    const url = geminiUrl(MODEL_CHAIN[m]) + "?key=" + encodeURIComponent(key);
+
+    for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
+      if (attempt > 1 && Date.now() - startedAt > DEADLINE_MS) break;
+      let res = null;
+      let data = null;
+      let netErr = "";
+      try {
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
+        data = await res.json().catch(function () { return null; });
+      } catch (e) {
+        netErr = String((e as any)?.message ?? e);
+      }
+
+      // مشكلة شبكة: نعيد المحاولة على نفس الموديل
+      if (!res) {
+        lastStatus = 0;
+        lastMsg = netErr || "network";
+        if (attempt < MAX_TRIES && Date.now() - startedAt < DEADLINE_MS) {
+          await sleep(waitMs(attempt, 0));
+          continue;
+        }
+        break;
+      }
+
+      if (res.ok) {
+        const rep = replyOf(data);
+        // الرد اتقطع في النص: إعادة نفس الطلب هتقطع تاني، فالعميل بيقسّم الصفحات ويعيد
+        if (rep.finish === "MAX_TOKENS") {
+          throw Object.assign(new Error("رد الموديل اتقطع قبل ما يخلص"), { code: "truncated" });
+        }
+        if (rep.text) {
+          LAST_MODEL = MODEL_CHAIN[m];
+          return o.raw ? { text: rep.text } : parseReply(rep.text);
+        }
+        // رد فاضي: بنعيد المحاولة زي الضغط
+        lastStatus = 0;
+        lastMsg = "empty reply";
+        if (attempt < MAX_TRIES && Date.now() - startedAt < DEADLINE_MS) {
+          await sleep(waitMs(attempt, 0));
+          continue;
+        }
+        break;
+      }
+
+      const status = res.status;
+      const msg = (data && data.error && data.error.message) || ("Gemini " + status);
+      lastStatus = status;
+      lastMsg = msg;
+
+      // الاسم مش موجود عند جوجل → اللي بعده على طول من غير انتظار
+      if (isMissingModel(status, msg)) break;
+      // الطلب أكبر من اللي الموديل يقبله: إعادة المحاولة مش هتفيد، لازم الصفحات تتقسم
+      if (isTooBig(status, msg)) throw Object.assign(new Error(msg), { code: "too_large", status: status });
+      // مشكلة مش مؤقتة (مفتاح مرفوض، طلب غلط): مفيش فايدة في إعادة المحاولة
+      if (!isBusy(status, msg)) throw Object.assign(new Error(msg), { status: status });
+      if (attempt < MAX_TRIES && Date.now() - startedAt < DEADLINE_MS) {
+        await sleep(waitMs(attempt, retryAfterMs(res)));
+        continue;
+      }
+      break;
+    }
   }
-  const cand = data && data.candidates && data.candidates[0];
-  const t = cand && cand.content && cand.content.parts
-    ? cand.content.parts.map(function (p) { return p.text || ""; }).join("")
-    : "";
-  if (!t) throw new Error("الذكاء الاصطناعي رجّع رد فاضي");
-  let parsed = null;
-  try { parsed = JSON.parse(t); } catch (e) {
-    const m = t.match(/\{[\s\S]*\}/);
-    if (m) { try { parsed = JSON.parse(m[0]); } catch (e2) { parsed = null; } }
-  }
-  if (!parsed) throw new Error("رد الذكاء الاصطناعي مش JSON صالح");
-  return parsed;
+
+  if (lastStatus === 0 && lastMsg === "empty reply") throw new Error("الذكاء الاصطناعي رجّع رد فاضي");
+  throw busyError(lastStatus, lastMsg);
 }
 
 /* ---------------- استخراج الشجرة ---------------- */
+
+function mapLessons(list) {
+  return (Array.isArray(list) ? list : []).map(function (l) {
+    return {
+      number: String((l && l.number) || "").trim(),
+      title: String((l && l.title) || "").trim(),
+      page: (l && l.page) || null
+    };
+  }).filter(function (l) { return l.title; });
+}
+
 async function structure(key, body) {
   const pages = body.pages || [];
   const texts = pages.filter(function (p) { return p.text; })
     .map(function (p) { return "— صفحة " + p.n + " —\n" + p.text; }).join("\n\n");
   const images = pages.filter(function (p) { return p.image; }).map(function (p) { return p.image; });
-  const pageNums = pages.map(function (p) { return p.n; }).join(", ");
+  const nums = pages.map(function (p) { return p.n; });
+  const pageNums = nums.join(", ");
+  const from = body.page_from != null ? body.page_from : (nums.length ? Math.min.apply(null, nums) : null);
+  const to = body.page_to != null ? body.page_to : (nums.length ? Math.max.apply(null, nums) : null);
 
+  /* الفصول اللي اتلقت قبل كده: عنوان ورقم صفحة بس، ومكتوب صريح إنها مش كل الكتاب */
   const known = (body.known || []).map(function (c) {
-    return { title: c.title, page: c.page, lessons: (c.lessons || []).map(function (l) { return l.title; }) };
-  });
+    return { title: String(c.title || "").trim(), page: c.page || null };
+  }).filter(function (c) { return c.title; });
 
   const prompt = [
     "إنت بتستخرج بنية كتاب مدرسي مصري من صفحاته.",
     "الكتاب: " + (body.book_title || "") + " — " + (body.grade || "") + " — " + (body.term === "term2" ? "الفصل الدراسي الثاني" : "الفصل الدراسي الأول") + ".",
-    "الصفحات اللي في النداء: " + pageNums + ".",
+    "الصفحات اللي في النداء ده: " + pageNums +
+      (from != null && to != null ? " (من صفحة " + from + " لصفحة " + to + ")" : "") + ".",
+    "الصفحات دي جزء من الكتاب مش كله: فيه صفحات قبلها وصفحات بعدها بتتحلل في نداءات تانية. إنت مسؤول عن الصفحات اللي في النداء ده بس، بس لازم تطلّع منها كل فصل وكل درس ظاهر فيها.",
     "لو فيه صورة صفحة مرفقة، اقرا عنوان الفصل وأرقام الدروس منها (زي «١-١»).",
-    known.length ? "الفصول اللي اتلقيت قبل كده: " + JSON.stringify(known) : "",
+    known.length
+      ? "فصول ظهرت في نداءات سابقة (للمساعدة بس — دي مش قائمة فصول الكتاب): " + JSON.stringify(known) +
+        ". لو واحد منهم بيبدأ أو بيكمل في الصفحات دي، اذكره تاني بنفس عنوانه بالظبط."
+      : "",
     "رجّع JSON بالشكل ده بس:",
-    '{"chapters":[{"title":"اسم الفصل","page":6,"page_to":25,"lessons":[{"number":"١-١","title":"عنوان الدرس","page":7}]}]}',
-    "قواعد: عنوان الفصل زي ما هو في الكتاب من غير كلمة «الفصل الأول» في البداية. رقم الدرس زي ما هو مكتوب. متخترعش فصول أو دروس مش موجودة في الصفحات دي. لو الصفحة دي مش فيها بداية فصل أو درس، رجّع chapters فاضية."
+    '{"chapters":[{"title":"اسم الفصل","page":6,"page_to":25,"lessons":[{"number":"١-١","title":"عنوان الدرس","page":7}]}],"orphan_lessons":[{"number":"٢-٣","title":"عنوان الدرس","page":41}]}',
+    "قواعد:",
+    "١) اذكر كل فصل وكل درس ظاهر في الصفحات دي — متسيبش درس عشان شفته في نداء تاني، ولا عشان الفصل بدأ قبل كده.",
+    "٢) عنوان الفصل زي ما هو في الكتاب من غير كلمة «الفصل الأول» في البداية، ورقم الدرس زي ما هو مكتوب (زي «١-١»).",
+    "٣) لو صفحة فيها درس جديد وعنوان فصله مش ظاهر فيها، حط الدرس في orphan_lessons بدل ما تخترع فصل.",
+    "٤) لو الصفحة فيها كلام شرح بس من غير أي عنوان فصل أو رقم درس، رجّع chapters و orphan_lessons فاضيين. ده مسموح، بس متعملهوش وانت شايف عنوان أو رقم درس.",
+    "٥) متخترعش فصول أو دروس مش مكتوبة في الصفحات دي."
   ].filter(Boolean).join("\n");
 
-  const out = await gemini(key, prompt, images, { temperature: 0.1, maxTokens: 4096 });
-  const chapters = Array.isArray(out.chapters) ? out.chapters : [];
-  return chapters.map(function (c) {
-    return {
-      title: String(c.title || "").trim(),
-      page: c.page || null,
-      page_to: c.page_to || null,
-      lessons: (c.lessons || []).map(function (l) {
-        return { number: String(l.number || "").trim(), title: String(l.title || "").trim(), page: l.page || null };
-      }).filter(function (l) { return l.title; })
-    };
-  }).filter(function (c) { return c.title; });
+  const out = await gemini(key, prompt, images, { temperature: 0.1, maxTokens: 8192 });
+  const raw = Array.isArray(out.chapters) ? out.chapters : [];
+
+  const chapters = [];
+  const orphans = mapLessons(out.orphan_lessons);
+  raw.forEach(function (c) {
+    const title = String((c && c.title) || "").trim();
+    const lessons = mapLessons(c && c.lessons);
+    if (!title) {
+      /* فصل من غير عنوان: دروسه بتتحفظ في orphan_lessons بدل ما تضيع */
+      lessons.forEach(function (l) { orphans.push(l); });
+      return;
+    }
+    chapters.push({
+      title: title,
+      page: (c && c.page) || null,
+      page_to: (c && c.page_to) || null,
+      lessons: lessons
+    });
+  });
+
+  const lessonCount = chapters.reduce(function (a, c) { return a + c.lessons.length; }, 0) + orphans.length;
+  return {
+    chapters: chapters,
+    orphan_lessons: orphans,
+    stats: {
+      pages: pages.length,
+      text_pages: pages.filter(function (p) { return p.text; }).length,
+      image_pages: images.length,
+      chapters: chapters.length,
+      lessons: lessonCount,
+      model: LAST_MODEL
+    }
+  };
 }
 
 /* ---------------- مذكرة / امتحان من نص الدرس ---------------- */
@@ -178,6 +379,93 @@ async function exam(key, body) {
   return { title: String(out.title || "").trim(), questions: questions };
 }
 
+/* ---------------- استخراج نص صفحات مصوّرة (كتاب مسكانر) ----------------
+   بياخد صور صفحات درس واحد (أو مدى صفحات) ويرجّع النص العربي اللي عليها.
+   نفس المفتاح ونفس سلسلة الموديلات ونفس المهلة ونفس إعادة المحاولة.
+   النداء بيتبعت بس لما المدرس يدوس في شاشة المراجعة — مفيش نداء تلقائي. */
+
+function arNum(v) {
+  const s = String(v == null ? "" : v)
+    .replace(/[٠-٩]/g, function (d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); })
+    .replace(/[۰-۹]/g, function (d) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)); })
+    .replace(/[^0-9]/g, "");
+  if (!s) return null;
+  const n = parseInt(s, 10);
+  return isFinite(n) ? n : null;
+}
+
+/* الرد نص عادي، وكل صفحة تحت سطر فاصل === صفحة ٧ === */
+function splitOcrPages(raw, fallbackN) {
+  const text = String(raw || "").replace(/\r/g, "");
+  const re = /[=\-–—_]{2,}\s*(?:صفحة|صفحه)\s*([0-9٠-٩۰-۹]+)\s*[=\-–—_]{2,}/g;
+  const marks = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    marks.push({ at: m.index, end: re.lastIndex, n: arNum(m[1]) });
+  }
+  const out = [];
+  function clean(t) {
+    const x = String(t || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (!x) return "";
+    if (/^\(?\s*صفحة من غير نص\s*\)?$/.test(x)) return "";
+    return x;
+  }
+  if (!marks.length) {
+    const t = clean(text);
+    if (t) out.push({ n: fallbackN == null ? null : fallbackN, text: t });
+    return out;
+  }
+  const head = clean(text.slice(0, marks[0].at));
+  if (head) out.push({ n: fallbackN == null ? null : fallbackN, text: head });
+  for (let i = 0; i < marks.length; i++) {
+    const from = marks[i].end;
+    const to = i + 1 < marks.length ? marks[i + 1].at : text.length;
+    const t = clean(text.slice(from, to));
+    if (t) out.push({ n: marks[i].n, text: t });
+  }
+  return out;
+}
+
+async function ocr(key, body) {
+  const pages = (body.pages || []).filter(function (p) { return p && p.image; });
+  if (!pages.length) throw Object.assign(new Error("مفيش صفحات مصوّرة في الطلب"), { code: "no_images" });
+
+  const nums = pages.map(function (p) { return arNum(p.n); });
+  const have = nums.filter(function (n) { return n != null; });
+  const from = body.page_from != null ? arNum(body.page_from) : (have.length ? Math.min.apply(null, have) : null);
+  const to = body.page_to != null ? arNum(body.page_to) : (have.length ? Math.max.apply(null, have) : null);
+
+  const prompt = [
+    "إنت بتستخرج نص صفحات كتاب مدرسي مصري مصوّرة (سكانر) عشان يتحوّل لنص عادي يتقرا.",
+    "الكتاب: " + (body.book_title || "") + " — " + (body.grade || "") + " — " + (body.term === "term2" ? "الفصل الدراسي الثاني" : "الفصل الدراسي الأول") + ".",
+    "الدرس: " + (body.title || "") + ".",
+    "صور الصفحات في النداء ده بالترتيب: " + (have.length ? have.join(", ") : "—") +
+      (from != null && to != null ? " (من صفحة " + from + " لصفحة " + to + ")" : "") + ".",
+    "اكتب نص كل صفحة تحت سطر فاصل بالشكل ده بالظبط: === صفحة 7 ===",
+    "اكتب كل اللي مكتوب في الصفحة بالعربي زي ما هو: من غير ترجمة، ومن غير شرح أو تعليق أو تصحيح أو إضافة من عندك.",
+    "سيب عناوين الدروس وأرقامها زي ما هي، وحافظ على ترتيب الفقرات والعناوين والقوايم سطر ورا سطر.",
+    "لو فيه جدول أو كلام جوه رسم، اكتبه في سطور منفصلة.",
+    "لو صفحة مفيهاش كلام مقروء، اكتب بعد سطرها «(صفحة من غير نص)» وخلاص.",
+    "من غير أي كلام قبل أول سطر فاصل ولا بعده."
+  ].join("\n");
+
+  const out = await gemini(key, prompt, pages.map(function (p) { return p.image; }), { temperature: 0.1, maxTokens: 6000, raw: true });
+  const parsed = splitOcrPages(out && out.text, have.length === 1 ? have[0] : null);
+  const got = [];
+  parsed.forEach(function (p, i) {
+    let n = p.n;
+    if (n == null && nums[i] != null) n = nums[i];
+    got.push({ n: n, text: p.text });
+  });
+  got.sort(function (a, b) { return (a.n == null ? 0 : a.n) - (b.n == null ? 0 : b.n); });
+  const text = got.map(function (p) { return p.text; }).join("\n").trim();
+  return {
+    text: text,
+    pages: got,
+    stats: { pages: pages.length, pages_with_text: got.length, chars: text.length, model: LAST_MODEL }
+  };
+}
+
 /* ---------------- الدالة ---------------- */
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -197,7 +485,8 @@ Deno.serve(async (req) => {
 
   try {
     if (action === "structure") {
-      return json({ ok: true, chapters: await structure(key, body) });
+      const st = await structure(key, body);
+      return json({ ok: true, chapters: st.chapters, orphan_lessons: st.orphan_lessons, stats: st.stats });
     }
     if (action === "memo") {
       return json(Object.assign({ ok: true }, await memo(key, body)));
@@ -205,8 +494,20 @@ Deno.serve(async (req) => {
     if (action === "exam") {
       return json(Object.assign({ ok: true }, await exam(key, body)));
     }
+    if (action === "ocr") {
+      return json(Object.assign({ ok: true }, await ocr(key, body)));
+    }
     return json({ ok: false, error: "action غير معروف" }, 400);
   } catch (e) {
-    return json({ ok: false, error: String((e && e.message) || e) }, 500);
+    /* الرد المقطوع أو الطلب الكبير: العميل بيقسّم الصفحات نصين ويعيد، فمش خطأ للمدرس */
+    const code = String((e && e.code) || "");
+    const split = code === "truncated" || code === "too_large" || code === "bad_json";
+    const busy = String((e && e.reason) || "") === "overloaded" || String((e && e.reason) || "") === "quota";
+    return json({
+      ok: false,
+      error: String((e && e.message) || e),
+      code: code,
+      retry_split: split
+    }, split || busy ? 200 : 500);
   }
 });

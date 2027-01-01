@@ -4,7 +4,8 @@
    EDU_BOOK.mount(view)  ← شاشة الاستيراد كاملة (للمدرس بس)
 
    الخطوات: رفع PDF ← تحليل (pdf.js + Gemini) ← مراجعة الشجرة
-   ← اعتماد وكتابة في قاعدة البيانات ← مذكرة/امتحان لكل درس.
+   ← (اختياري) استخراج نص الصفحات المصوّرة لكل درس ← اعتماد وكتابة
+   في قاعدة البيانات ← مذكرة/امتحان لكل درس.
 
    مفيش مفتاح في المتصفح: النداء بيروح لدالة الحافة book،
    وهي اللي بتقرا مفتاح Gemini من الأسرار/ai_config.
@@ -16,7 +17,10 @@
   var PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
   var TEXT_MIN = 40;          /* أقل من كده الصفحة تعتبر صورة مسكانر */
   var TEXT_PER_CALL = 8;      /* صفحات نص في النداء الواحد */
-  var IMG_PER_CALL = 3;       /* صفحات صور في النداء الواحد */
+  var IMG_PER_CALL = 2;       /* صفحات صور في النداء الواحد */
+  var IMG_SCALE = 2.0;        /* دقة رسم صفحة المسكانر — ١.٦ كانت بتضيّع عناوين الدروس */
+  var IMG_QUALITY = 0.82;
+  var IMG_BYTES_MAX = 1200000; /* أقصى حجم صور في النداء الواحد (حروف base64) */
 
   var S = {
     step: 1,
@@ -31,7 +35,8 @@
     err: "",
     result: null,
     importId: null,
-    memos: {}
+    memos: {},
+    ocrBusy: false
   };
 
   var TERMS = { term1: "الفصل الدراسي الأول", term2: "الفصل الدراسي الثاني" };
@@ -85,6 +90,7 @@
   /* ---------------- الشاشة ---------------- */
   function mount(view) {
     S.step = 1; S.chapters = []; S.result = null; S.msg = ""; S.err = ""; S.pages = [];
+    S.chunkStats = []; S.chunksTotal = 0; S.pagesRead = 0; S.pageCount = 0; S.ocrBusy = false;
     view.innerHTML = '<div class="bk-wrap"><div class="bk-head">' +
       '<div><b>استيراد كتاب الوزارة</b><span>ارفع الكتاب ← نقرا الفصول والدروس ← تراجعها ← تدخلها المنصة</span></div>' +
       '<span class="bk-pill">للمدرس فقط</span></div>' +
@@ -173,11 +179,14 @@
   }
 
   function pageImage(page) {
-    var vp = page.getViewport({ scale: 1.6 });
+    var vp = page.getViewport({ scale: IMG_SCALE });
     var c = document.createElement("canvas");
-    c.width = vp.width; c.height = vp.height;
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
     return page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise.then(function () {
-      return c.toDataURL("image/jpeg", 0.72).split(",")[1];
+      var b64 = c.toDataURL("image/jpeg", IMG_QUALITY).split(",")[1];
+      /* لو الصفحة طلعت تخينة أوي ننزّل الجودة شوية بدل ما النداء يترفض */
+      if (b64.length > 900000) b64 = c.toDataURL("image/jpeg", 0.66).split(",")[1];
+      return b64;
     });
   }
 
@@ -212,7 +221,9 @@
       }
       return chain.then(function () { return pdf.numPages; });
     }).then(function (count) {
-      setMsg("بنستخرج الفصول والدروس… (الملف " + count + " صفحة)");
+      S.pageCount = count;
+      S.pagesRead = S.pages.length;
+      setMsg("بنستخرج الفصول والدروس… (الملف " + count + " صفحة · اتقرأ " + S.pagesRead + ")");
       return aiStructure();
     }).then(function (chapters) {
       S.chapters = chapters;
@@ -227,69 +238,451 @@
     });
   }
 
-  /* بنبعت الصفحات على دفعات، وكل دفعة بترجّع الفصول اللي فيها، وبنلمّهم */
-  function aiStructure() {
-    var chunks = [];
-    var cur = [], curImg = 0;
+  /* ---------------- تقسيم الصفحات على دفعات ---------------- */
+  /* كل دفعة صفحات متتالية من نوع واحد (نص أو صورة)، وحجم صورها محدود عشان
+     النداء ما يترفضش. صفحة النص بتتقري ٨ مع بعض، وصفحة المسكانر ٢ بس. */
+  function buildChunks() {
+    var chunks = [], cur = [];
+    function flush() { if (cur.length) { chunks.push(cur); cur = []; } }
     S.pages.forEach(function (p) {
-      if (p.image) {
-        if (cur.length && curImg >= IMG_PER_CALL) { chunks.push(cur); cur = []; curImg = 0; }
-        cur.push(p); curImg++;
-      } else {
-        if (cur.length >= TEXT_PER_CALL) { chunks.push(cur); cur = []; curImg = 0; }
-        cur.push(p);
+      var isImg = !!p.image;
+      var last = cur[cur.length - 1];
+      if (last && (!!last.image) !== isImg) flush();
+      if (isImg) {
+        if (cur.length >= IMG_PER_CALL) flush();
+        var size = cur.reduce(function (a, x) { return a + (x.image ? x.image.length : 0); }, 0);
+        if (cur.length && size + p.image.length > IMG_BYTES_MAX) flush();
+      } else if (cur.length >= TEXT_PER_CALL) {
+        flush();
+      }
+      cur.push(p);
+    });
+    flush();
+    return chunks;
+  }
+
+  function pageSpan(chunk) {
+    if (!chunk || !chunk.length) return "";
+    var a = chunk[0].n, b = chunk[chunk.length - 1].n;
+    return a === b ? ("صفحة " + a) : ("صفحات " + a + "–" + b);
+  }
+
+  function gradeName() {
+    var sel = document.getElementById("bkGrade");
+    if (sel && sel.selectedOptions && sel.selectedOptions[0]) return sel.selectedOptions[0].textContent || "";
+    return "";
+  }
+
+  /* ---------------- توحيد العناوين قبل الدمج ---------------- */
+  var AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+  var FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+
+  /* نشيل التشكيل والتطويل، نوحّد الألف والياء والتاء المربوطة والأرقام العربية،
+     ونشيل «الفصل» ورقمه من الأول — عشان «الفصل الأول: الطبيعة من حولنا»
+     و«الطبيعة من حولنا» يتحسبوا فصل واحد مش اتنين. */
+  function normTitle(s) {
+    var t = String(s == null ? "" : s);
+    t = t.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "");
+    t = t.replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
+    t = t.replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
+    t = t.replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
+    t = t.replace(/[«»"'’“”()\[\]{}<>،.,:;!?؟\-–—_\/\\|*+]/g, " ");
+    t = t.replace(/\s+/g, " ").trim();
+    t = t.replace(/^(الوحده|الوحدة|الفصل|الباب)\s+[0-9]+\s*/, "");
+    t = t.replace(/^(الوحده|الوحدة|الفصل|الباب)\s+(الاول|الاولي|الثاني|الثانيه|الثالث|الثالثه|الرابع|الرابعه|الخامس|الخامسه|السادس|السادسه|السابع|السابعه|الثامن|الثامنه|التاسع|التاسعه|العاشر|العاشره)\s*/, "");
+    return t.replace(/\s+/g, " ").trim();
+  }
+
+  /* بيدمج فصل جاي من دفعة في القائمة: نفس الفصل بيتلم في مكانه، والدروس
+     بتتضاف من غير تكرار، ومفيش درس بيتشال. بيرجع عدد الدروس اللي اتضافت. */
+  function mergeChapter(found, c) {
+    if (!c) return 0;
+    var title = String(c.title || "").trim();
+    var key = normTitle(title);
+    if (!key) return 0;
+    var ex = null, i;
+    for (i = 0; i < found.length; i++) {
+      if (normTitle(found[i].title) === key) { ex = found[i]; break; }
+    }
+    if (!ex) {
+      /* نفس الفصل مكتوب بشكل قريب: زيادة كلمة، أو واحد عنوانه جوّه التاني */
+      for (i = 0; i < found.length; i++) {
+        var k2 = normTitle(found[i].title);
+        if (!k2) continue;
+        if ((k2.indexOf(key) === 0 || key.indexOf(k2) === 0) &&
+            Math.abs((num(found[i].page) || 0) - (num(c.page) || 0)) <= 8) { ex = found[i]; break; }
+      }
+    }
+    if (!ex) {
+      ex = { title: title, page: num(c.page), page_to: num(c.page_to), lessons: [] };
+      found.push(ex);
+    } else {
+      if (title.length > String(ex.title || "").length) ex.title = title;
+      if (!num(ex.page) && num(c.page)) ex.page = num(c.page);
+      if (num(c.page_to)) ex.page_to = Math.max(num(ex.page_to) || 0, num(c.page_to));
+    }
+    return addLessons(ex, c.lessons);
+  }
+
+  function addLessons(chapter, lessons) {
+    var added = 0;
+    (lessons || []).forEach(function (l) {
+      var lt = String((l && l.title) || "").trim();
+      if (!lt) return;
+      var lk = normTitle(lt);
+      var ln = normTitle(l && l.number);
+      var lp = num(l && l.page);
+      var dup = (chapter.lessons || []).some(function (y) {
+        if (normTitle(y.title) === lk) return true;
+        if (ln && y.number && normTitle(y.number) === ln) {
+          var yp = num(y.page);
+          return lp == null || yp == null || Math.abs(yp - lp) <= 2;
+        }
+        return false;
+      });
+      if (dup) return;
+      chapter.lessons.push({ number: String((l && l.number) || "").trim(), title: lt, page: lp });
+      added++;
+    });
+    return added;
+  }
+
+  /* دروس اتلقيت من غير عنوان فصل: بتتحط في أقرب فصل قبلها بالصفحة، ومش بتتشال */
+  function mergeOrphans(found, orphans) {
+    if (!orphans || !orphans.length) return 0;
+    if (!found.length) found.push({ title: "دروس من غير فصل", page: null, page_to: null, lessons: [] });
+    var byPage = found.slice().sort(function (a, b) { return (num(a.page) || 0) - (num(b.page) || 0); });
+    var added = 0;
+    orphans.forEach(function (l) {
+      var lt = String((l && l.title) || "").trim();
+      if (!lt) return;
+      var p = num(l && l.page);
+      var target = byPage[byPage.length - 1];
+      if (p != null) {
+        target = byPage[0];
+        for (var i = 0; i < byPage.length; i++) {
+          if ((num(byPage[i].page) || 0) <= p) target = byPage[i];
+        }
+      }
+      if (addLessons(target, [l])) {
+        target.lessons[target.lessons.length - 1].orphan = true;
+        added++;
       }
     });
-    if (cur.length) chunks.push(cur);
+    return added;
+  }
 
+  /* بنبعت الصفحات على دفعات، وكل دفعة بترجّع الفصول والدروس اللي فيها، وبنلمّهم.
+     كل دفعة بترجّع عدّادها، والدفعة اللي ردها يتقطع بتتقسم نصين وبتتعاد. */
+  function aiStructure() {
+    var chunks = buildChunks();
     var found = [];
+    var orphans = [];
+    S.chunkStats = [];
+    S.chunksTotal = chunks.length;
+
     var chain = Promise.resolve();
     chunks.forEach(function (chunk, idx) {
       chain = chain.then(function () {
-        setMsg("بنحلّل الدفعة " + (idx + 1) + " من " + chunks.length + "…");
-        return API.bookAI("structure", {
-          term: S.term,
-          book_title: S.title,
-          grade: document.getElementById("bkGrade") ?
-            document.getElementById("bkGrade").selectedOptions[0].textContent : "",
-          pages: chunk,
-          known: found
-        }).then(function (r) {
-          if (r && r.ok === false) throw new Error(r.error || "التحليل وقف");
-          (r && r.chapters ? r.chapters : []).forEach(function (c) {
-            var ex = found.filter(function (x) {
-              return String(x.title || "").trim() === String(c.title || "").trim();
-            })[0];
-            if (ex) {
-              (c.lessons || []).forEach(function (l) {
-                if (!ex.lessons.some(function (y) { return y.title === l.title; })) ex.lessons.push(l);
-              });
-            } else {
-              found.push(c);
-            }
-          });
-        });
+        return analyseChunk(chunk, idx, chunks.length, found, orphans, 0);
       });
     });
-    return chain.then(function () { return attachBodies(found); });
+    return chain.then(function () {
+      mergeOrphans(found, orphans);
+      return attachBodies(found);
+    });
   }
 
-  /* نص كل درس: من صفحة الدرس لحد صفحة الدرس اللي بعده */
+  function analyseChunk(chunk, idx, total, found, orphans, depth) {
+    setMsg("بنحلّل الدفعة " + (idx + 1) + " من " + total + " (" + pageSpan(chunk) + ")… " +
+      found.length + " فصل لحد دلوقتي");
+    return API.bookAI("structure", {
+      term: S.term,
+      book_title: S.title,
+      grade: gradeName(),
+      pages: chunk.map(function (p) {
+        return p.image ? { n: p.n, image: p.image } : { n: p.n, text: p.text };
+      }),
+      page_from: chunk[0].n,
+      page_to: chunk[chunk.length - 1].n,
+      known: found.map(function (c) { return { title: c.title, page: c.page }; })
+    }).then(function (r) {
+      if (r && r.ok === false) {
+        if (r.retry_split) return splitChunk(chunk, idx, total, found, orphans, depth, r.error);
+        throw new Error(r.error || "التحليل وقف");
+      }
+      var got = (r && r.chapters) || [];
+      var added = 0;
+      got.forEach(function (c) { added += mergeChapter(found, c); });
+      ((r && r.orphan_lessons) || []).forEach(function (l) { orphans.push(l); });
+      var st = (r && r.stats) || {};
+      S.chunkStats.push({
+        from: chunk[0].n, to: chunk[chunk.length - 1].n,
+        pages: chunk.length,
+        chapters: got.length,
+        lessons: added,
+        model: st.model || ""
+      });
+      return null;
+    }).catch(function (e) {
+      /* الدالة بترجّع retry_split على 200، وبترجعه كمان مع خطأ ٥٠٠ */
+      if (e && e.data && e.data.retry_split) {
+        return splitChunk(chunk, idx, total, found, orphans, depth, e.data.error);
+      }
+      throw e;
+    });
+  }
+
+  function splitChunk(chunk, idx, total, found, orphans, depth, why) {
+    if (chunk.length < 2 || depth >= 4) {
+      throw new Error("الدفعة " + (idx + 1) + " (" + pageSpan(chunk) + ") مش بتخلص" +
+        (why ? ": " + why : "") + " — جرّب تحلّل الكتاب على جزئين");
+    }
+    var mid = Math.ceil(chunk.length / 2);
+    return analyseChunk(chunk.slice(0, mid), idx, total, found, orphans, depth + 1)
+      .then(function () {
+        return analyseChunk(chunk.slice(mid), idx, total, found, orphans, depth + 1);
+      });
+  }
+
+  /* نص كل درس: من صفحة الدرس لحد صفحة الدرس اللي بعده (بالترتيب) */
   function attachBodies(chapters) {
     function textBetween(from, to) {
       return S.pages.filter(function (p) { return p.n >= from && p.n < to && p.text; })
         .map(function (p) { return p.text; }).join("\n").slice(0, 12000);
     }
-    var flat = [];
-    chapters.forEach(function (c) { (c.lessons || []).forEach(function (l) { flat.push(l); }); });
-    flat.sort(function (a, b) { return (num(a.page) || 0) - (num(b.page) || 0); });
-    flat.forEach(function (l, i) {
-      var from = num(l.page) || 1;
-      var to = i + 1 < flat.length ? (num(flat[i + 1].page) || from + 4) : 10000;
-      if (!l.body) l.body = textBetween(from, to);
-      l.pages = from + (to !== 10000 ? "–" + (to - 1) : "+");
+    var flat = [], seq = 0;
+    chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) { flat.push({ l: l, ch: c, p: num(l.page), seq: seq++ }); });
+    });
+    /* الدرس اللي من غير صفحة بياخد صفحة اللي قبله بدل ما يتزقّ في الأول */
+    flat.forEach(function (it) { if (it.p == null) it.p = num(it.ch.page); });
+    var lastP = null;
+    flat.forEach(function (it) {
+      if (it.p == null) it.p = lastP == null ? 1 : lastP;
+      lastP = it.p;
+    });
+    flat.sort(function (a, b) { return a.p - b.p || a.seq - b.seq; });
+    flat.forEach(function (it, i) {
+      var from = it.p || 1;
+      var to = i + 1 < flat.length ? flat[i + 1].p : null;
+      if (to != null && to <= from) to = from + 1;
+      if (!it.l.body) it.l.body = textBetween(from, to == null ? 100000 : to);
+      it.l.pages = from + (to == null ? "+" : "–" + (to - 1));
+      /* مدى الدرس بالأرقام — استخراج النص بيقرا منه صور صفحات الدرس */
+      it.l.page_from = from;
+      it.l.page_to = to == null ? null : to - 1;
     });
     return chapters;
+  }
+
+  /* ---------------- استخراج نص الصفحات المصوّرة ----------------
+     كتاب مسكانر: التحليل بيطلّع أسماء الفصول والدروس بس، لأن نص الدرس
+     بيتجمع من صفحات نص. الدوال دي بتقرا صور صفحات الدرس بموديل بيشوف
+     الصور، وبتكتب النص في نفس l.body اللي المذكرة والامتحان بيقروا منه.
+     كل ده بالطلب: مفيش ولا نداء بيتبعت لوحده وقت التحليل. */
+
+  function rangeOf(l) {
+    var from = num(l && l.page_from);
+    if (from == null) from = num(l && l.page);
+    return { from: from, to: num(l && l.page_to) };
+  }
+
+  function imagePagesIn(r) {
+    if (!r || r.from == null) return [];
+    return S.pages.filter(function (p) {
+      return p.image && p.n >= r.from && (r.to == null || p.n <= r.to);
+    });
+  }
+
+  /* الدرس محتاج نص؟ نفس الحد اللي بيقوله زر المذكرة (٨٠ حرف)،
+     والدرس اللي اتستخرج نصه خلاص مش بيتبعت تاني */
+  function needsText(l) {
+    if (!l) return true;
+    if (l.ocr) return false;
+    return String(l.body || "").replace(/\s+/g, " ").trim().length < 80;
+  }
+
+  /* صور الدرس على دفعات: صفحتين في النداء، وبحد أقصى لحجم الصور */
+  function chunkImages(list) {
+    var out = [], cur = [];
+    (list || []).forEach(function (p) {
+      var size = cur.reduce(function (a, x) { return a + (x.image ? x.image.length : 0); }, 0);
+      if (cur.length >= IMG_PER_CALL || (cur.length && size + p.image.length > IMG_BYTES_MAX)) {
+        out.push(cur); cur = [];
+      }
+      cur.push(p);
+    });
+    if (cur.length) out.push(cur);
+    return out;
+  }
+
+  function lessonsWithImages() {
+    var out = [];
+    S.chapters.forEach(function (c, ci) {
+      (c.lessons || []).forEach(function (l, li) {
+        var imgs = imagePagesIn(rangeOf(l)).length;
+        if (imgs) out.push({ ci: ci, li: li, l: l, imgs: imgs });
+      });
+    });
+    return out;
+  }
+
+  function noBodyCount() {
+    var n = 0;
+    S.chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) { if (l && l.title && needsText(l)) n++; });
+    });
+    return n;
+  }
+
+  function ocrChunk(chunk, lesson, depth) {
+    return API.bookAI("ocr", {
+      term: S.term,
+      book_title: S.title,
+      grade: gradeName(),
+      title: lesson.title || "",
+      pages: chunk.map(function (p) { return { n: p.n, image: p.image }; }),
+      page_from: chunk[0].n,
+      page_to: chunk[chunk.length - 1].n
+    }).then(function (r) {
+      if (r && r.ok === false) {
+        if (r.retry_split) return splitOcr(chunk, lesson, depth, r.error);
+        throw new Error(r.error || "استخراج النص وقف");
+      }
+      return (r && r.pages) || [];
+    }).catch(function (e) {
+      if (e && e.data && e.data.retry_split) return splitOcr(chunk, lesson, depth, e.data.error);
+      throw e;
+    });
+  }
+
+  /* الرد اتقطع أو الصفحة كبيرة: نقسمها نصين ونعيد، زي التحليل بالظبط */
+  function splitOcr(chunk, lesson, depth, why) {
+    if (chunk.length < 2 || depth >= 3) {
+      throw new Error((why ? why : "الصفحة دي مش بتتقري") + " — جرّب تدوس تاني");
+    }
+    var mid = Math.ceil(chunk.length / 2);
+    return ocrChunk(chunk.slice(0, mid), lesson, depth + 1).then(function (a) {
+      return ocrChunk(chunk.slice(mid), lesson, depth + 1).then(function (b) { return a.concat(b); });
+    });
+  }
+
+  /* بيرجع طول النص اللي اتكتب، أو 0 لو مفيش نص مقروء، أو -1 لو مفيش صور */
+  function ocrLesson(ci, li) {
+    var c = S.chapters[ci];
+    var l = c && c.lessons && c.lessons[li];
+    if (!l) return Promise.resolve(0);
+    var imgs = imagePagesIn(rangeOf(l));
+    if (!imgs.length) return Promise.resolve(-1);
+    var chunks = chunkImages(imgs);
+    var pages = [];
+    var chain = Promise.resolve();
+    chunks.forEach(function (ch) {
+      chain = chain.then(function () {
+        return ocrChunk(ch, l, 0).then(function (got) {
+          (got || []).forEach(function (p) { if (p && p.text) pages.push(p); });
+        });
+      });
+    });
+    return chain.then(function () {
+      pages.sort(function (a, b) { return (num(a.n) || 0) - (num(b.n) || 0); });
+      var fresh = pages.map(function (p) { return String(p.text || "").trim(); })
+        .filter(Boolean).join("\n").trim();
+      if (!fresh) return 0;
+      var old = String(l.body || "").trim();
+      /* لو فيه نص قديم (صفحات نص في نفس الدرس) بنضيف عليه بدل ما نمسحه */
+      l.body = (old ? old + "\n" + fresh : fresh).slice(0, 12000);
+      l.ocr = true;
+      return l.body.length;
+    });
+  }
+
+  function paintOcrProg(line) {
+    var el = document.getElementById("bkOcrProg");
+    if (!el) return;
+    var all = lessonsWithImages();
+    var have = all.filter(function (x) { return !needsText(x.l); }).length;
+    el.innerHTML = (line ? esc(line) + " · " : "") +
+      "الدروس اللي ليها نص: <b>" + have + "</b> من " + all.length;
+  }
+
+  function refreshOcrPanel() {
+    var btn = document.getElementById("bkOcrAll");
+    if (!btn) return;
+    var empty = lessonsWithImages().filter(function (x) { return needsText(x.l); }).length;
+    btn.disabled = !empty || !!S.ocrBusy;
+    btn.textContent = !empty
+      ? "كل الدروس اللي صفحاتها صور ليها نص"
+      : (empty === 1 ? "استخرج نص الدرس اللي من غير نص"
+        : empty === 2 ? "استخرج نص درسين لسه من غير نص"
+        : "استخرج نص " + empty + " دروس لسه من غير نص");
+    paintOcrProg();
+  }
+
+  function endOcr() {
+    S.ocrBusy = false;
+    S.busy = false;
+    S.msg = ""; S.err = "";
+    paintMsg();
+  }
+
+  function runOcrOne(ci, li, btn) {
+    if (S.ocrBusy) { toast("مستني الاستخراج اللي شغال يخلص"); return; }
+    collectTree();
+    var l = S.chapters[ci] && S.chapters[ci].lessons[li];
+    if (!l) return;
+    S.ocrBusy = true;
+    S.busy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "…"; }
+    setMsg("بنستخرج نص الدرس: " + (l.title || ""));
+    ocrLesson(ci, li).then(function (len) {
+      endOcr();
+      drawTree();
+      refreshOcrPanel();
+      if (len === -1) toast("الدرس ده صفحاته نص — النص موجود أصلًا");
+      else if (!len) toast("مفيش نص مقروء في الصفحات دي");
+      else toast("اتكتب نص الدرس (" + len + " حرف)");
+    }).catch(function (e) {
+      endOcr();
+      drawTree();
+      refreshOcrPanel();
+      setMsg("مشكلة في استخراج النص: " + ((e && e.message) || "جرّب تاني"), true);
+    });
+  }
+
+  function ocrAll() {
+    if (S.ocrBusy) return;
+    collectTree();
+    var todo = lessonsWithImages().filter(function (x) { return needsText(x.l); });
+    if (!todo.length) { toast("كل الدروس اللي صفحاتها صور عندها نص"); return; }
+    S.ocrBusy = true;
+    S.busy = true;
+    var btn = document.getElementById("bkOcrAll");
+    if (btn) { btn.disabled = true; btn.textContent = "بنستخرج…"; }
+    var filled = 0, blank = 0, failed = 0;
+    var chain = Promise.resolve();
+    todo.forEach(function (x, i) {
+      chain = chain.then(function () {
+        setMsg("بنستخرج نص الدرس " + (i + 1) + " من " + todo.length + ": " + (x.l.title || ""));
+        paintOcrProg("بنستخرج " + (i + 1) + " من " + todo.length);
+        return ocrLesson(x.ci, x.li).then(function (len) {
+          if (len > 0) filled++;
+          else if (len === 0) blank++;
+          else failed++;
+        }).catch(function () { failed++; });
+      });
+    });
+    return chain.then(function () {
+      endOcr();
+      drawTree();
+      refreshOcrPanel();
+      var msg = "خلص: اتكتب نص " + (filled === 1 ? "درس واحد" : filled + " دروس");
+      if (blank) msg += " · " + (blank === 1 ? "درس واحد" : blank + " دروس") + " مفيش فيهم نص مقروء";
+      if (failed) msg += " · " + (failed === 1 ? "درس واحد" : failed + " دروس") + " مشيوا بخطأ";
+      paintOcrProg(msg);
+      toast(msg);
+    });
   }
 
   /* ---------------- ٣) المراجعة ---------------- */
@@ -299,6 +692,8 @@
       "<span>" + esc(termLabel(S.term)) + " · " + S.chapters.length + " فصل · " +
       S.chapters.reduce(function (a, c) { return a + (c.lessons || []).length; }, 0) + " درس</span></div>" +
       '<span class="bk-pill ok">مراجعة قبل الإدخال</span></div>' +
+      coverageHtml() +
+      ocrPanelHtml() +
       '<p class="small muted" style="margin-bottom:10px">عدّل أي اسم، احذف أو ضيف، وبعد كده اعتمد. مفيش حاجة بتتكتب في المنصة غير لما تدوس «اعتماد وإدخال».</p>' +
       '<div id="bkTree"></div>' +
       '<button class="btn btn-ghost btn-block" id="bkAddCh" style="margin-top:8px">+ إضافة فصل</button>' +
@@ -311,6 +706,66 @@
       drawTree();
     };
     document.getElementById("bkApply").onclick = function () { collectTree(); apply(); };
+    var oa = document.getElementById("bkOcrAll");
+    if (oa) oa.onclick = ocrAll;
+    refreshOcrPanel();
+  }
+
+  /* عدد بالعربي: ١ / ٢ / ٣ واكتر */
+  function arCount(n, one, two, many) {
+    if (n === 1) return one;
+    if (n === 2) return two;
+    return "<b>" + n + "</b> " + many;
+  }
+
+  /* لوحة استخراج النص: بتظهر بس لو فيه صفحات مصوّرة، وبتقول التكلفة في سطر */
+  function ocrPanelHtml() {
+    var withImg = lessonsWithImages();
+    var box = 'background:var(--card-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px;line-height:1.9';
+    if (!withImg.length) {
+      return '<div class="small muted" style="' + box + '">صفحات الكتاب كلها نص عادي — مفيش صور محتاجة استخراج نص.</div>';
+    }
+    var pages = withImg.reduce(function (a, x) { return a + x.imgs; }, 0);
+    var empty = withImg.filter(function (x) { return needsText(x.l); }).length;
+    return '<div class="small" style="' + box + '">' +
+      "فيه " + arCount(pages, "صفحة واحدة مصوّرة", "صفحتين مصوّرتين", "صفحة مصوّرة") +
+      " (سكانر) في " + arCount(withImg.length, "درس واحد", "درسين", "دروس") +
+      "، منهم " + arCount(empty, "درس واحد", "درسين", "دروس") + " من غير نص." +
+      "<br>استخراج النص بيشتغل لما تدوس بس — مش وقت التحليل. كل نداء بياخد صفحتين مصوّرتين، فالدرس الطويل ممكن ياخد أكتر من نداء، وده بيتحسب على حد Gemini." +
+      '<div id="bkOcrProg" class="small" style="margin-top:6px"></div>' +
+      '<button class="mini-btn" id="bkOcrAll" style="margin-top:8px"></button>' +
+      "</div>";
+  }
+
+  /* كام صفحة اتقرأت وكام دفعة وكام درس رجعت من كل دفعة — عشان تشوف بنفسك
+     لو التحليل فوّت حاجة قبل ما تعتمد. */
+  function coverageHtml() {
+    var stats = S.chunkStats || [];
+    if (!stats.length) return "";
+    var lessons = stats.reduce(function (a, s) { return a + s.lessons; }, 0);
+    var pages = stats.reduce(function (a, s) { return a + s.pages; }, 0);
+    var line = '<div class="small" style="background:var(--card-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px;line-height:1.9">' +
+      'التحليل قرا <b>' + pages + '</b> صفحة من ' + (S.pageCount || pages) +
+      ' · <b>' + stats.length + '</b> نداء · رجّع <b>' + lessons + '</b> درس</div>';
+    if (stats.length > 1) {
+      line += '<details class="small muted" style="margin-bottom:10px"><summary>تفاصيل النداءات</summary>' +
+        stats.map(function (s) {
+          return '<div>صفحات ' + s.from + '–' + s.to + ': ' + s.chapters + ' فصل · ' + s.lessons + ' درس</div>';
+        }).join("") + "</details>";
+    }
+    return line;
+  }
+
+  /* زر صغير جنب كل درس صفحاته صور: بيستخرج نصها ويكتبه في الدرس */
+  function ocrBtnHtml(ci, li, l) {
+    var imgs = imagePagesIn(rangeOf(l)).length;
+    if (!imgs) return "";
+    var need = needsText(l);
+    var tip = need
+      ? "استخرج نص " + imgs + " صفحة مصوّرة"
+      : "الدرس ليه نص (" + (l.body || "").length + " حرف) — استخرجه تاني";
+    return '<button class="mini" style="font-size:11px;font-weight:700" data-ocr="' + ci + ":" + li +
+      '" title="' + esc(tip) + '">' + (need ? "نص" : "تم") + "</button>";
   }
 
   function drawTree() {
@@ -331,6 +786,7 @@
           '<input class="bk-in num" data-k="number" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.number || "") + '" placeholder="١-١">' +
           '<input class="bk-in" data-k="title" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.title || "") + '" placeholder="عنوان الدرس">' +
           '<input class="bk-in sm" data-k="page" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.page || "") + '" placeholder="صفحة" inputmode="numeric">' +
+          ocrBtnHtml(ci, li, l) +
           '<button class="mini danger" data-delles="' + ci + ':' + li + '" aria-label="حذف الدرس">' + icon("close", 14) + "</button>" +
           "</div>";
       });
@@ -346,6 +802,12 @@
         var p = b.getAttribute("data-delles").split(":");
         S.chapters[+p[0]].lessons.splice(+p[1], 1);
         drawTree();
+      };
+    });
+    box.querySelectorAll("[data-ocr]").forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute("data-ocr").split(":");
+        runOcrOne(+p[0], +p[1], b);
       };
     });
     box.querySelectorAll("[data-addles]").forEach(function (b) {
@@ -427,7 +889,9 @@
         '<div><b>' + (r.lessons_new || 0) + "</b><span>درس جديد</span></div>" +
         '<div><b>' + (r.lessons_updated || 0) + "</b><span>درس متحدّث</span></div>" +
       "</div>" +
-      '<p class="small muted" style="margin:10px 0">من كل درس تقدر تولّد مذكرة أو امتحان من نص الدرس اللي اتخزن وقت الاستيراد.</p>' +
+      '<p class="small muted" style="margin:10px 0">من كل درس تقدر تولّد مذكرة أو امتحان من نص الدرس اللي اتخزن وقت الاستيراد.' +
+        (noBodyCount() ? " فيه " + (noBodyCount() === 1 ? "درس واحد" : noBodyCount() + " دروس") + " من غير نص — لو الكتاب مسكانر، اعمله استيراد تاني واستخدم «استخرج نص الدروس» في شاشة المراجعة قبل الاعتماد." : "") +
+      "</p>" +
       '<div class="bk-lesson-list">';
     S.chapters.forEach(function (c) {
       (c.lessons || []).forEach(function (l) {
@@ -503,5 +967,16 @@
     };
   }
 
-  window.EDU_BOOK = { mount: mount, sampleTree: sampleTree };
+  /* للاختبار المحلي بس: نفس الدوال النقية اللي بتشتغل في الشاشة */
+  window.EDU_BOOK = {
+    mount: mount, sampleTree: sampleTree,
+    _test: {
+      normTitle: normTitle, mergeChapter: mergeChapter, mergeOrphans: mergeOrphans,
+      addLessons: addLessons, attachBodies: attachBodies, buildChunks: buildChunks,
+      pageSpan: pageSpan, aiStructure: aiStructure,
+      rangeOf: rangeOf, imagePagesIn: imagePagesIn, needsText: needsText,
+      chunkImages: chunkImages, ocrLesson: ocrLesson, ocrAll: ocrAll,
+      lessonsWithImages: lessonsWithImages, noBodyCount: noBodyCount, S: S
+    }
+  };
 })();
