@@ -591,6 +591,46 @@
     });
   }
 
+  /* ---------------- إشعار واتساب ---------------- */
+  function waNumber(raw) {
+    var d = String(raw || "").replace(/\D/g, "");
+    if (!d) return "";
+    if (d.indexOf("0020") === 0) d = d.slice(4);
+    else if (d.indexOf("20") === 0 && d.length >= 11) d = d.slice(2);
+    else if (d.charAt(0) === "0") d = d.slice(1);
+    if (d.length !== 10 || d.charAt(0) !== "1") return "";
+    return "20" + d;
+  }
+
+  function waText(st, attempt, lessonTitle, gradeName) {
+    var lines = [];
+    lines.push("أهلاً" + (st.parent_name ? " أ. " + st.parent_name : "") + "،");
+    lines.push("معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ".");
+    lines.push("الطالب: " + st.full_name + (gradeName ? " — " + gradeName : ""));
+    if (attempt) {
+      var pct = attempt.total ? Math.round(attempt.correct / attempt.total * 100) : 0;
+      lines.push("آخر امتحان: " + (lessonTitle || "امتحان") + " — " + attempt.correct + " من " + attempt.total + " (" + pct + "%)");
+    }
+    lines.push("لو حابب تطمن على مستواه، رد على الرسالة دي.");
+    return lines.join("\n");
+  }
+
+  function waHref(phone, text) {
+    var n = waNumber(phone);
+    if (!n) return "";
+    return "https://wa.me/" + n + "?text=" + encodeURIComponent(text);
+  }
+
+  function waBtn(phone, text, label) {
+    var href = waHref(phone, text);
+    if (!href) {
+      return '<button class="mini wa off" disabled title="مفيش رقم ولي أمر مسجّل" aria-label="مفيش رقم">' +
+        icon("whatsapp", 15) + '<span class="wa-t">مفيش رقم</span></button>';
+    }
+    return '<a class="mini wa" href="' + esc(href) + '" target="_blank" rel="noopener" aria-label="إشعار واتساب">' +
+      icon("whatsapp", 15) + (label ? '<span class="wa-t">' + esc(label) + "</span>" : "") + "</a>";
+  }
+
   /* ---------------- المظهر ---------------- */
   var THEME_COLORS = [
     ["teal", "أخضر", "#0d9488"],
@@ -684,6 +724,24 @@
         '<div class="field"><label>طرق الدفع (نص عام)</label><input type="text" id="sMethods" value="' + esc(s.payment_methods || "فودافون كاش · إنستاباي") + '"></div>' +
         '<div class="field"><label>ملاحظة للطالب في صفحة الاشتراك (اختياري)</label><textarea id="sSubNote" placeholder="مثال: سعر الاشتراك الشهري ١٠٠ جنيه">' + esc(s.subscribe_note || "") + "</textarea></div>" +
         '<button class="btn btn-primary btn-block" id="saveSettings">حفظ الإعدادات</button>' +
+        "</div></div>" +
+
+        '<div class="section" style="margin-top:14px"><div class="form-card">' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">خلفية الصفحات</h2>' +
+        '<p class="small muted" style="margin-bottom:12px">لو مرفعتش صورة، المنصة بتستخدم نمط علمي هادي بلون المنصة تلقائيًا.</p>' +
+        '<div class="up-box" style="margin-bottom:12px"><input type="file" id="bgFile" accept="image/*">' +
+        '<label for="bgFile"><span class="ic">' + icon("image", 22) + "</span>رفع صورة خلفية</label></div>" +
+        '<div class="field"><label>وضوح الخلفية — <b id="bgVal">' + (s.bg_opacity != null ? s.bg_opacity : 45) + "%</b></label>" +
+        '<input type="range" id="bgRange" min="0" max="100" step="5" value="' + (s.bg_opacity != null ? s.bg_opacity : 45) + '"></div>' +
+        (s.bg_path ? '<button class="btn btn-ghost btn-block" id="bgClear" style="margin-top:6px">حذف الصورة والرجوع للنمط الافتراضي</button>' : "") +
+        "</div></div>" +
+
+        '<div class="section" style="margin-top:14px"><div class="form-card">' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">العلامة المائية</h2>' +
+        '<p class="small muted" style="margin-bottom:12px">بتتكرر بشكل مائل على صفحات الملفات وفوق الفيديو: شعار المنصة + اسم الطالب + كوده. بتتطبق على الملفات اللي هتفتح بعد الحفظ.</p>' +
+        '<div class="field"><label>وضوح العلامة — <b id="wmVal">' + (s.watermark_opacity != null ? s.watermark_opacity : 16) + "%</b></label>" +
+        '<input type="range" id="wmRange" min="5" max="60" step="1" value="' + (s.watermark_opacity != null ? s.watermark_opacity : 16) + '"></div>' +
+        '<div class="hint">٥٪ خفيفة جدًا · ١٦٪ الافتراضي · فوق ٣٥٪ ممكن تشوّش القراءة.</div>' +
         "</div></div>";
       view.innerHTML = html;
       document.getElementById("saveSettings").onclick = function () {
@@ -706,6 +764,54 @@
         }).then(function () { toast("تم الحفظ"); btn.disabled = false; screenSettings(); })
           .catch(function (e) { btn.disabled = false; toast("مشكلة: " + errMsg(e)); });
       };
+      var bgRange = document.getElementById("bgRange");
+      if (bgRange) {
+        bgRange.oninput = function () {
+          document.getElementById("bgVal").textContent = this.value + "%";
+          E.applyBackground(Object.assign({}, settings, { bg_opacity: +this.value }));
+        };
+        bgRange.onchange = function () {
+          var v = +this.value;
+          settings = Object.assign({}, settings, { bg_opacity: v });
+          API.saveSettings({ bg_opacity: v }).then(function () { toast("تم حفظ وضوح الخلفية"); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
+      var wmRange = document.getElementById("wmRange");
+      if (wmRange) {
+        wmRange.oninput = function () { document.getElementById("wmVal").textContent = this.value + "%"; };
+        wmRange.onchange = function () {
+          var v = +this.value;
+          settings = Object.assign({}, settings, { watermark_opacity: v });
+          API.saveSettings({ watermark_opacity: v }).then(function () { toast("تم حفظ وضوح العلامة"); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
+      var bgFile = document.getElementById("bgFile");
+      if (bgFile) {
+        bgFile.onchange = function () {
+          var f = this.files && this.files[0];
+          if (!f) return;
+          toast("جاري رفع الخلفية…");
+          API.upload(f, "backgrounds", "public-assets").then(function (path) {
+            return API.saveSettings({ bg_path: path });
+          }).then(function () {
+            toast("تم — الخلفية اتغيّرت");
+            settings = Object.assign({}, settings, { bg_path: null });
+            screenSettings();
+          }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
+      var bgClear = document.getElementById("bgClear");
+      if (bgClear) {
+        bgClear.onclick = function () {
+          API.saveSettings({ bg_path: null }).then(function () {
+            toast("رجعنا للنمط الافتراضي");
+            E.applyBackground(Object.assign({}, settings, { bg_path: null }));
+            screenSettings();
+          }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
       document.getElementById("photoFile").onchange = function () {
         var f = this.files && this.files[0];
         if (!f) return;
@@ -828,10 +934,15 @@
   function screenStudents() {
     setTop("الطلبة", "الحسابات والاشتراكات", "#/");
     view.innerHTML = loadingHtml();
-    Promise.all([API.listStudents(), API.listGrades(), API.listRequests()]).then(function (r) {
+    Promise.all([API.listStudents(), API.listGrades(), API.listRequests(), API.listAttempts(), API.listLessons()]).then(function (r) {
       var students = r[0] || [], grades = r[1] || [], reqs = r[2] || [];
+      var attempts = r[3] || [], lessons = r[4] || [];
       var gmap = {};
       grades.forEach(function (g) { gmap[g.id] = g.name; });
+      var lmap = {};
+      lessons.forEach(function (l) { lmap[l.id] = l.title; });
+      var lastTry = {};
+      attempts.forEach(function (a) { if (!lastTry[a.student_id]) lastTry[a.student_id] = a; });
       var pending = reqs.filter(function (x) { return x.status === "pending"; }).length;
 
       var filters = [
@@ -861,7 +972,9 @@
         list.forEach(function (s) {
           html += '<div class="manage-row"><div class="body" data-open="' + esc(s.id) + '">' +
             "<b>" + esc(s.full_name) + "</b><span>" + esc(gmap[s.grade_id] || "بدون صف") + " · كود " + esc(E.fmtCode(s.code)) + "</span></div>" +
-            statusPill(s) + "</div>";
+            statusPill(s) +
+            waBtn(s.phone, waText(s, lastTry[s.id], lmap[(lastTry[s.id] || {}).lesson_id], gmap[s.grade_id])) +
+            "</div>";
         });
         html += "</div></div>";
       }
@@ -987,6 +1100,7 @@
           '<div class="kv" style="margin-top:12px"><span class="k">الموبايل</span><span class="v" dir="ltr">' + esc(st.phone || "—") + "</span></div>" +
           '<div class="kv"><span class="k">ولي الأمر</span><span class="v">' + esc(st.parent_name || "—") + "</span></div>" +
           '<div class="kv"><span class="k">النوع</span><span class="v">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span></div>" +
+          '<div style="margin-top:12px">' + waBtn(st.phone, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : ""), "إشعار واتساب لولي الأمر") + "</div>" +
           '<div class="kv"><span class="k">ينتهي في</span><span class="v">' + ((st.kind || "present") === "paid" ? esc(fmtDate(st.expires_at)) + (d !== null ? " (" + (d > 0 ? "باقي " + d + " يوم" : "منتهي") + ")" : "") : "دائم") + "</span></div>" +
           "</div></div>";
 
@@ -1024,7 +1138,8 @@
           var pct = a.total ? Math.round(a.correct / a.total * 100) : 0;
           var col = pct >= 75 ? "var(--ok)" : pct >= 50 ? "var(--accent)" : "var(--danger)";
           html += '<div class="file-row"><div class="ico" style="background:#f1f5f9;color:' + col + ';font-size:12px;font-weight:800">' + pct + "%</div>" +
-            '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" + a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div></div>";
+            '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" + a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div>" +
+            waBtn(st.phone, waText(st, a, titles[a.lesson_id], g ? g.name : "")) + "</div>";
         });
         html += "</div></div>";
 

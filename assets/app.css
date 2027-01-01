@@ -114,9 +114,41 @@ html[data-mode="dark"] .row:active{background:var(--card-2)}
 html[data-mode="dark"] input,html[data-mode="dark"] textarea,html[data-mode="dark"] select{color-scheme:dark}
 html[data-mode="dark"] .btn-primary{box-shadow:0 12px 22px -14px rgba(0,0,0,.85)}
 html[data-mode="dark"] .topbar{border-bottom-color:var(--line)}
-html{-webkit-text-size-adjust:100%}
+html{
+  -webkit-text-size-adjust:100%;
+  background-color:var(--bg);
+  --bg-image:none;
+  --bg-alpha:.45;
+}
+/* ---------- خلفية الصفحات: موتيف علمي هادي ورا المحتوى ---------- */
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  opacity:var(--bg-alpha);
+  background-image:
+    var(--bg-image),
+    radial-gradient(circle at 18% 10%,rgba(var(--brand-rgb),.30),transparent 46%),
+    radial-gradient(circle at 84% 80%,rgba(var(--brand-rgb),.24),transparent 52%),
+    radial-gradient(rgba(var(--brand-rgb),.34) 1.15px,transparent 1.25px),
+    radial-gradient(rgba(var(--brand-rgb),.18) 1px,transparent 1.1px);
+  background-size:cover,100% 100%,100% 100%,26px 26px,26px 26px;
+  background-position:center center,center,center,0 0,13px 13px;
+  background-repeat:no-repeat,no-repeat,no-repeat,repeat,repeat;
+  background-attachment:fixed,fixed,fixed,fixed,fixed;
+  transition:opacity .2s ease;
+}
+.app{position:relative;z-index:1}
+.demo-bar{position:relative;z-index:3}
+.toast{z-index:200}
+html[data-mode="dark"] body::before{
+  background-image:
+    var(--bg-image),
+    radial-gradient(circle at 18% 10%,rgba(var(--brand-rgb),.34),transparent 48%),
+    radial-gradient(circle at 84% 80%,rgba(var(--brand-rgb),.26),transparent 54%),
+    radial-gradient(rgba(var(--brand-rgb),.40) 1.15px,transparent 1.25px),
+    radial-gradient(rgba(var(--brand-rgb),.20) 1px,transparent 1.1px);
+}
 body{
-  margin:0;background:var(--bg);color:var(--ink);
+  margin:0;background:transparent;color:var(--ink);
   font-family:"Cairo","Noto Kufi Arabic","Segoe UI",Tahoma,Arial,sans-serif;
   font-size:15px;line-height:1.75;
   -webkit-font-smoothing:antialiased;
@@ -255,6 +287,14 @@ h1,h2,h3,h4,p{margin:0}
   position:relative;aspect-ratio:16/9;box-shadow:var(--shadow);
 }
 .video-wrap iframe,.video-wrap video{width:100%;height:100%;border:0;display:block;object-fit:cover}
+/* العلامة المائية فوق الفيديو — مش بتمنع أي ضغطة */
+.wm-overlay{
+  position:absolute;inset:0;z-index:2;pointer-events:none;
+  background-image:var(--wm-tile);
+  background-repeat:repeat;
+  background-size:250px 118px;
+  opacity:1;
+}
 .video-ph{
   position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;
   background:radial-gradient(120% 120% at 50% 0%,var(--brand-deep) 0%,#0b1220 70%);
@@ -361,7 +401,7 @@ h1,h2,h3,h4,p{margin:0}
 /* ---------- تنبيه وضع المعاينة ---------- */
 .demo-bar{
   display:flex;align-items:center;gap:8px;justify-content:center;
-  background:var(--card)beb;color:var(--warn-ink);font-size:12px;font-weight:600;
+  background:var(--warn-bg);color:var(--warn-ink);font-size:12px;font-weight:600;
   padding:7px 12px;border-bottom:1px solid var(--warn-line);
 }
 
@@ -409,7 +449,7 @@ h1,h2,h3,h4,p{margin:0}
   width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);
   display:grid;place-items:center;font-size:14px;cursor:pointer;flex:0 0 auto;
 }
-.mini.danger{color:var(--danger);border-color:var(--bad-line);background:var(--card)7f7}
+.mini.danger{color:var(--danger);border-color:var(--bad-line);background:var(--bad-bg-soft)}
 
 .field{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
 .field label{font-size:12.5px;font-weight:700;color:var(--ink-2)}
@@ -538,7 +578,7 @@ h1,h2,h3,h4,p{margin:0}
 .lock-badge.ok{background:var(--ok-bg);color:var(--ok-ink)}
 .steps{margin:0;padding-inline-start:20px;font-size:13.5px;line-height:2.15;color:var(--ink-2)}
 .steps b{color:var(--brand-dark)}
-.demo-hint{margin-top:16px;padding:10px 12px;border-radius:12px;background:var(--card)beb;border:1px dashed var(--warn-line);
+.demo-hint{margin-top:16px;padding:10px 12px;border-radius:12px;background:var(--warn-bg);border:1px dashed var(--warn-line);
   font-size:12px;color:var(--warn-ink);text-align:center;line-height:1.95}
 .pill.bad{background:var(--bad-bg);color:var(--bad-ink)}
 .pill.okp{background:var(--ok-bg);color:var(--ok-ink)}
@@ -548,7 +588,7 @@ h1,h2,h3,h4,p{margin:0}
   font-weight:700;white-space:nowrap;cursor:pointer;color:var(--ink-2);font-family:inherit}
 .chip.on{background:var(--brand-dark);border-color:var(--brand-dark);color:#fff}
 .alert-card{display:flex;align-items:center;gap:12px;padding:13px 15px;border-radius:15px;margin-bottom:9px;
-  background:var(--card)beb;border:1px solid var(--warn-line);color:var(--warn-ink);font-size:13px;font-weight:600;cursor:pointer}
+  background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn-ink);font-size:13px;font-weight:600;cursor:pointer}
 .alert-card.danger{background:var(--bad-bg-soft);border-color:var(--bad-line);color:var(--bad-ink)}
 .alert-card .n{margin-inline-start:auto;background:rgba(0,0,0,.07);border-radius:999px;padding:2px 10px;font-weight:800}
 .kv{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px}
@@ -584,3 +624,12 @@ h1,h2,h3,h4,p{margin:0}
 .price-box b{font-size:19px;font-weight:800;color:var(--brand-ink)}
 .ic-wrap{width:38px;height:38px;flex:0 0 auto;border-radius:12px;display:grid;place-items:center;
   background:var(--brand-soft);color:var(--brand-ink)}
+
+/* ---------- زر إشعار واتساب ---------- */
+.mini.wa{width:auto;min-width:34px;padding:0 9px;gap:6px;display:inline-flex;align-items:center;justify-content:center;
+  color:#128c7e;border-color:#cdeae4;background:#f0fbf8;text-decoration:none}
+.mini.wa .wa-t{font-size:11px;font-weight:700;white-space:nowrap}
+.mini.wa:hover{background:#e3f8f2}
+.mini.wa.off{color:var(--muted);border-color:var(--line);background:var(--card-2);cursor:not-allowed;opacity:.85}
+html[data-mode="dark"] .mini.wa{color:#3ddc84;border-color:#1e3b34;background:#0e2a24}
+html[data-mode="dark"] .mini.wa:hover{background:#12332b}

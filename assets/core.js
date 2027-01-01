@@ -112,6 +112,7 @@
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    whatsapp: '<path d="M20.5 3.5A9.9 9.9 0 0 0 3.6 15.4L2 22l6.8-1.6A9.9 9.9 0 0 0 20.5 3.5z"/><path d="M8.4 8.2c.3-.6.5-.7.9-.7h.7c.2 0 .5 0 .7.6l.8 1.9c.1.3 0 .5-.1.7l-.5.6c-.2.2-.3.4-.1.7a7 7 0 0 0 3.2 2.8c.3.1.5.1.7-.1l.6-.7c.2-.2.4-.2.6-.1l1.9.9c.3.1.4.3.4.5 0 .3-.2 1.6-1.1 2.2-.7.5-1.5.7-2.4.5-1.4-.3-3.3-1.1-5-2.9-1.4-1.5-2.1-3-2.2-4.1 0-.8.1-1.6.7-2.2z"/>',
     palette: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="9.5" r="1.2"/><circle cx="15" cy="9.5" r="1.2"/><circle cx="9.6" cy="15" r="1.2"/><circle cx="14.6" cy="15" r="1.2"/>',
     moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
@@ -327,6 +328,7 @@
         photo_path: null, phone: null, whatsapp: null,
         watermark_text: "منصة التميز في العلوم",
         theme_color: "teal", theme_mode: "light",
+        bg_path: null, bg_opacity: 45, watermark_opacity: 16,
         payment_number: null, payment_methods: "فودافون كاش · إنستاباي",
         vodafone_cash: null, instapay: null, monthly_price: null,
         subscribe_note: null
@@ -898,7 +900,29 @@
     d.setAttribute("data-mode", mode);
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", mode === "dark" ? "#0b1220" : "#f4f8f7");
-    try { localStorage.setItem("edu_theme", JSON.stringify({ color: color, mode: mode })); } catch (e) {}
+    try {
+      var prev = JSON.parse(localStorage.getItem("edu_theme") || "{}");
+      prev.color = color; prev.mode = mode;
+      localStorage.setItem("edu_theme", JSON.stringify(prev));
+    } catch (e) {}
+  }
+
+  /* ---------------- خلفية الصفحات ---------------- */
+  function applyBackground(s) {
+    s = s || {};
+    var d = document.documentElement;
+    var a = s.bg_opacity != null ? Number(s.bg_opacity) : 45;
+    if (!isFinite(a)) a = 45;
+    a = Math.max(0, Math.min(100, a)) / 100;
+    d.style.setProperty("--bg-alpha", String(a));
+    var url = s.bg_path ? publicUrl(s.bg_path) : "";
+    if (url) d.style.setProperty("--bg-image", 'url("' + url + '")');
+    else d.style.removeProperty("--bg-image");
+    try {
+      var prev = JSON.parse(localStorage.getItem("edu_theme") || "{}");
+      prev.bg = url; prev.bgA = a;
+      localStorage.setItem("edu_theme", JSON.stringify(prev));
+    } catch (e) {}
   }
 
   /* تحويل التطبيق لوضع المعاينة وقت التشغيل (لو السيرفر مش رادّ) */
@@ -929,6 +953,7 @@
     icon: icon,
     forceDemo: forceDemo,
     applyTheme: applyTheme,
+    applyBackground: applyBackground,
     THEMES: THEMES
   };
 })();

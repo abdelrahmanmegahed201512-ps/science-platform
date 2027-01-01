@@ -18,6 +18,8 @@
     var m = document.querySelector('meta[name="theme-color"]');
     if (m) m.setAttribute("content", "#0b1220");
   }
+  if (t.bgA != null) d.style.setProperty("--bg-alpha", String(t.bgA));
+  if (t.bg) d.style.setProperty("--bg-image", 'url("' + t.bg + '")');
 }catch(e){}})();
 </script>
 <link rel="stylesheet" href="assets/fonts/cairo.css">

@@ -284,7 +284,7 @@
         var html = crumbs +
           '<div class="lesson-head"><h2>' + esc(l.title) + "</h2>" +
           '<div class="meta">' + esc(unit ? unit.title : "") + (grade ? " · " + esc(grade.name) : "") + "</div></div>" +
-          '<div class="video-wrap">' + videoBlock(l) + "</div>";
+          '<div class="video-wrap">' + videoBlock(l) + '<div class="wm-overlay" aria-hidden="true"></div></div>';
 
         if (l.description) html += '<div class="lesson-body">' + esc(l.description) + "</div>";
 
@@ -886,34 +886,108 @@
     }).catch(function () {});
   }
 
-  function watermarkText() {
-    if (ME.kind === "student" && ME.full_name) {
-      return ME.full_name + " · " + E.fmtCode(ME.code);
-    }
-    return (settings && (settings.watermark_text || settings.site_title)) || "منصة التميز في العلوم";
+  function wmParts() {
+    var isStudent = ME.kind === "student" && ME.full_name;
+    return {
+      student: !!isStudent,
+      name: isStudent ? ME.full_name : ((settings && settings.site_title) || "منصة التميز في العلوم"),
+      code: isStudent ? E.fmtCode(ME.code || "") : "",
+      brand: (settings && (settings.watermark_text || settings.site_title)) || "منصة التميز في العلوم",
+      alpha: wmAlpha()
+    };
+  }
+  function wmAlpha() {
+    var v = settings && settings.watermark_opacity != null ? Number(settings.watermark_opacity) : 16;
+    if (!isFinite(v) || v <= 0) v = 16;
+    return Math.max(0.04, Math.min(0.6, v / 100));
+  }
+
+  /* أيقونة الدورق — نفس شعار المنصة */
+  var WM_ICON = "M9 3h6M10 3v6l-5.5 9A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-3L14 9V3M7.5 15h9";
+
+  /* رسم علامة واحدة (أيقونة + الاسم + الكود) في نقطة الأصل */
+  function drawWmTile(ctx, p, scale) {
+    var fs = 15 * scale;
+    var iconS = 18 * scale;
+    var gap = 7 * scale;
+    ctx.save();
+    ctx.globalAlpha = p.alpha;
+    ctx.strokeStyle = "#0f766e";
+    ctx.fillStyle = "#0f766e";
+    ctx.lineWidth = 1.7 * scale;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    ctx.font = "700 " + fs + "px Cairo, Tahoma, sans-serif";
+    try { ctx.direction = "rtl"; } catch (e) {}
+    var nameW = ctx.measureText(p.name).width;
+    var subFs = fs * (p.code ? 0.82 : 0.72);
+    ctx.font = "600 " + subFs + "px Cairo, Tahoma, sans-serif";
+    var subW = ctx.measureText(p.code || p.brand).width;
+    var textW = Math.max(nameW, subW);
+    var totalW = textW + iconS + gap;
+    var left = -totalW / 2;
+    var right = left + totalW;
+
+    /* الأيقونة على شمال الكتلة (زي شعار المنصة) */
+    try {
+      ctx.save();
+      ctx.translate(left, -fs * 1.15 - iconS / 2);
+      ctx.scale(iconS / 24, iconS / 24);
+      ctx.stroke(new Path2D(WM_ICON));
+      ctx.restore();
+    } catch (e) {}
+
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.font = "700 " + fs + "px Cairo, Tahoma, sans-serif";
+    ctx.fillText(p.name, right, -fs * 1.15);
+    ctx.font = "600 " + subFs + "px Cairo, Tahoma, sans-serif";
+    ctx.globalAlpha = p.alpha * (p.code ? 0.85 : 0.7);
+    ctx.fillText(p.code || p.brand, right, fs * 0.55);
+    ctx.restore();
   }
 
   function drawWatermark(ctx, w, h) {
-    var text = watermarkText();
-    var fs = Math.max(13, Math.round((w / 62)));
+    var p = wmParts();
+    var scale = Math.max(0.85, Math.min(1.6, w / 760));
+    var stepX = 250 * scale;
+    var stepY = 118 * scale;
+    var diag = Math.sqrt(w * w + h * h) / 2 + stepX;
     ctx.save();
-    ctx.globalAlpha = 0.11;
-    ctx.fillStyle = "#0f766e";
-    ctx.font = "700 " + fs + "px Cairo, Tahoma, sans-serif";
-    try { ctx.direction = "rtl"; } catch (e) {}
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
     ctx.translate(w / 2, h / 2);
     ctx.rotate(-Math.PI / 6);
-    var stepX = ctx.measureText(text).width + fs * 3.2;
-    var stepY = fs * 6.5;
-    var diag = Math.sqrt(w * w + h * h) / 2 + stepX;
-    for (var y = -diag; y <= diag; y += stepY) {
-      for (var x = -diag; x <= diag; x += stepX) {
-        ctx.fillText(text, x, y);
+    var row = 0;
+    for (var y = -diag; y <= diag; y += stepY, row++) {
+      var offset = row % 2 ? stepX / 2 : 0;
+      for (var x = -diag - offset; x <= diag; x += stepX) {
+        ctx.save();
+        ctx.translate(x, y);
+        drawWmTile(ctx, p, scale);
+        ctx.restore();
       }
     }
     ctx.restore();
+  }
+
+  /* نسخة HTML من نفس العلامة — للفيديو وأي مساحة مش canvas */
+  function wmTileUrl() {
+    var p = wmParts();
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="118" viewBox="0 0 250 118">' +
+      '<g transform="rotate(-30 125 59)" fill="#0f766e" opacity="' + p.alpha.toFixed(3) + '">' +
+      '<g transform="translate(74 38) scale(0.75)" fill="none" stroke="#0f766e" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="' + WM_ICON + '"/></g>' +
+      '<text x="143" y="40" text-anchor="middle" font-family="Cairo,Tahoma,Arial,sans-serif" font-size="15" font-weight="700" direction="rtl">' + esc(p.name) + '</text>' +
+      (p.code
+        ? '<text x="143" y="62" text-anchor="middle" font-family="Cairo,Tahoma,Arial,sans-serif" font-size="12" font-weight="600" direction="rtl">' + esc(p.code) + '</text>'
+        : '<text x="143" y="62" text-anchor="middle" font-family="Cairo,Tahoma,Arial,sans-serif" font-size="10.5" font-weight="500" direction="rtl">' + esc(p.brand) + '</text>') +
+      '</g></svg>';
+    return 'url("data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) + '")';
+  }
+
+  function applyWmOverlay() {
+    var d = document.documentElement;
+    d.style.setProperty("--wm-tile", wmTileUrl());
   }
 
   function setZoom(z) {
@@ -977,6 +1051,7 @@
 
   /* ---------------- التوجيه ---------------- */
   function route() {
+    applyWmOverlay();
     var h = location.hash.replace(/^#/, "") || "/";
     var p = h.split("/").filter(Boolean);
     window.scrollTo(0, 0);
@@ -999,6 +1074,8 @@
       settings = r[0] || {};
       ME = r[1] || { kind: "anon" };
       if (E.applyTheme) E.applyTheme(settings);
+      if (E.applyBackground) E.applyBackground(settings);
+      applyWmOverlay();
       document.title = ((settings.site_title || "منصة التميز في العلوم") + (settings.teacher_name ? " — " + settings.teacher_name : ""));
       var bar = document.getElementById("demoBar");
       if (bar) bar.hidden = E.LIVE;
