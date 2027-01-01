@@ -53,6 +53,8 @@
       body = '<select id="' + id + '" data-k="' + esc(f.key) + '">' + (f.options || []).map(function (o) {
         return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(f.value) ? " selected" : "") + ">" + esc(o.t) + "</option>";
       }).join("") + "</select>";
+    } else if (f.type === "tel") {
+      body = '<input type="tel" inputmode="tel" dir="ltr" id="' + id + '" data-k="' + esc(f.key) + '" value="' + esc(f.value || "") + '" placeholder="' + esc(f.placeholder || "") + '">';
     } else {
       body = '<input type="text" id="' + id + '" data-k="' + esc(f.key) + '" value="' + esc(f.value || "") + '" placeholder="' + esc(f.placeholder || "") + '">';
     }
@@ -607,21 +609,55 @@
   }
 
   /* ---------------- إشعار واتساب ---------------- */
-  function waNumber(raw) {
-    var d = String(raw || "").replace(/\D/g, "");
-    if (!d) return "";
-    if (d.indexOf("0020") === 0) d = d.slice(4);
-    else if (d.indexOf("20") === 0 && d.length >= 11) d = d.slice(2);
-    else if (d.charAt(0) === "0") d = d.slice(1);
-    if (d.length !== 10 || d.charAt(0) !== "1") return "";
-    return "20" + d;
+  var WA_AR = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  var WA_EN = "01234567890123456789";
+  function waDigits(raw) {
+    var s = String(raw == null ? "" : raw), out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i), j = WA_AR.indexOf(c);
+      out += j >= 0 ? WA_EN.charAt(j) : c;
+    }
+    return out.replace(/[^0-9]/g, "");
+  }
+  /* رقم واتساب موحّد: أرقام بس وبكود الدولة (مصر 20).
+     بيقبل ٠١٠١٢٣٤٥٦٧٨ · 01012345678 · 1012345678 · +20 101 234 5678 · 00201012345678 */
+  function waNorm(raw) {
+    var s = waDigits(raw);
+    if (!s) return "";
+    if (s.slice(0, 2) === "00") s = s.slice(2);
+    if (s.slice(0, 2) === "20" && s.length >= 11) return s;
+    if (s.charAt(0) === "0") {
+      var rest = s.slice(1);
+      if (rest.length === 10 && rest.charAt(0) === "1") return "20" + rest;   // موبايل مصري
+      if (rest.length === 9 && (rest.charAt(0) === "2" || rest.charAt(0) === "3")) return "20" + rest; // أرضي
+      return "";   // رقم محلي مش مكتمل — منخمّنش
+    } else if (s.length === 10 && s.charAt(0) === "1") {
+      return "20" + s;
+    } else if (s.length === 9 && s.charAt(0) === "2") {
+      return "20" + s;
+    }
+    return s.length >= 11 && s.length <= 15 ? s : "";
+  }
+  function waNumber(raw) { return waNorm(raw); }
+  /* للعرض: +20 101 234 5678 */
+  function waShow(raw) {
+    var n = waNorm(raw);
+    if (!n) return "";
+    if (n.slice(0, 2) === "20" && n.length === 12) return "+20 " + n.slice(2, 5) + " " + n.slice(5, 8) + " " + n.slice(8);
+    return "+" + n;
   }
 
-  function waText(st, attempt, lessonTitle, gradeName) {
+  function waText(st, attempt, lessonTitle, gradeName, toStudent) {
     var lines = [];
-    lines.push("أهلاً" + (st.parent_name ? " أ. " + st.parent_name : "") + "،");
-    lines.push("معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ".");
-    lines.push("الطالب: " + st.full_name + (gradeName ? " — " + gradeName : ""));
+    if (toStudent) {
+      lines.push("أهلاً " + st.full_name + "،");
+      lines.push("معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ".");
+      if (gradeName) lines.push("الصف: " + gradeName);
+    } else {
+      lines.push("أهلاً" + (st.parent_name ? " أ. " + st.parent_name : "") + "،");
+      lines.push("معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ".");
+      lines.push("الطالب: " + st.full_name + (gradeName ? " — " + gradeName : ""));
+    }
     if (attempt) {
       var pct = attempt.total ? Math.round(attempt.correct / attempt.total * 100) : 0;
       lines.push("آخر امتحان: " + (lessonTitle || "امتحان") + " — " + attempt.correct + " من " + attempt.total + " (" + pct + "%)");
@@ -636,13 +672,14 @@
     return "https://wa.me/" + n + "?text=" + encodeURIComponent(text);
   }
 
-  function waBtn(phone, text, label) {
+  function waBtn(phone, text, label, title) {
     var href = waHref(phone, text);
+    var t = title || "إشعار واتساب";
     if (!href) {
-      return '<button class="mini wa off" disabled title="مفيش رقم ولي أمر مسجّل" aria-label="مفيش رقم">' +
+      return '<button class="mini wa off" disabled title="' + esc(t) + ' — مفيش رقم مسجّل" aria-label="مفيش رقم">' +
         icon("whatsapp", 15) + '<span class="wa-t">مفيش رقم</span></button>';
     }
-    return '<a class="mini wa" href="' + esc(href) + '" target="_blank" rel="noopener" aria-label="إشعار واتساب">' +
+    return '<a class="mini wa" href="' + esc(href) + '" target="_blank" rel="noopener" title="' + esc(t) + '" aria-label="' + esc(t) + '">' +
       icon("whatsapp", 15) + (label ? '<span class="wa-t">' + esc(label) + "</span>" : "") + "</a>";
   }
 
@@ -983,6 +1020,19 @@
     } catch (e) {}
     toast("الكود: " + t);
   }
+  function codesWaText(info) {
+    var lines = [];
+    lines.push("أهلاً" + (info.parent_name ? " أ. " + info.parent_name : "") + "،");
+    lines.push("معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ".");
+    if (info.student_name) lines.push("حساب الطالب: " + info.student_name);
+    if (info.code) lines.push("كود الطالب: " + E.fmtCode(info.code));
+    if (info.pin) lines.push("الرقم السري: " + info.pin);
+    if (info.parent_code) lines.push("كود ولي الأمر: " + E.fmtCode(info.parent_code));
+    var base = String(location.href).replace(/admin\.html?(#.*)?$/, "index.html");
+    lines.push("الدخول من هنا: " + base);
+    return lines.join("\n");
+  }
+
   function showCodesModal(title, info) {
     var html = "";
     if (info.code) html += '<div class="code-box"><span class="small muted">كود الطالب</span><code>' + esc(E.fmtCode(info.code)) +
@@ -992,6 +1042,7 @@
     if (info.parent_code) html += '<div class="code-box"><span class="small muted">كود ولي الأمر</span><code>' + esc(E.fmtCode(info.parent_code)) +
       '</code><button class="mini" data-copy="' + esc(info.parent_code) + '">' + icon("copy", 14) + "</button></div>";
     if (info.expires_at) html += '<div class="kv"><span class="k">مفعّل لحد</span><span class="v">' + esc(fmtDate(info.expires_at)) + "</span></div>";
+    if (info.parent_whatsapp) html += '<div style="margin-top:12px">' + waBtn(info.parent_whatsapp, codesWaText(info), "ابعت الأكواد لولي الأمر على واتساب") + "</div>";
     var back = document.createElement("div");
     back.className = "modal-backdrop";
     back.innerHTML = '<div class="modal"><h3>' + esc(title) + "</h3>" + html +
@@ -1047,7 +1098,7 @@
           html += '<div class="manage-row"><div class="body" data-open="' + esc(s.id) + '">' +
             "<b>" + esc(s.full_name) + "</b><span>" + esc(gmap[s.grade_id] || "بدون صف") + " · كود " + esc(E.fmtCode(s.code)) + "</span></div>" +
             statusPill(s) +
-            waBtn(s.phone, waText(s, lastTry[s.id], lmap[(lastTry[s.id] || {}).lesson_id], gmap[s.grade_id])) +
+            waBtn(s.parent_whatsapp, waText(s, lastTry[s.id], lmap[(lastTry[s.id] || {}).lesson_id], gmap[s.grade_id]), "", "واتساب ولي الأمر") +
             "</div>";
         });
         html += "</div></div>";
@@ -1071,15 +1122,24 @@
             { key: "name", label: "اسم الطالب", value: "" },
             { key: "kind", label: "النوع", type: "select", value: "present", options: [{ v: "present", t: "حضوري (كود مجاني)" }, { v: "paid", t: "مدفوع (شهر مبدئي)" }] },
             { key: "grade", label: "الصف", type: "select", value: (grades[0] || {}).id, options: grades.map(function (g) { return { v: g.id, t: g.name }; }) },
-            { key: "phone", label: "موبايل (اختياري)", value: "" },
-            { key: "parent", label: "اسم ولي الأمر (اختياري)", value: "" }
+            { key: "parent", label: "اسم ولي الأمر (اختياري)", value: "" },
+            { key: "pwa", label: "رقم واتساب ولي الأمر (اختياري)", type: "tel", value: "", placeholder: "01012345678", hint: "الرقم اللي هتبعت عليه إشعارات واتساب. اكتب 010… أو +20… — بيتحوّل لوحده لصيغة واتساب." },
+            { key: "swa", label: "رقم واتساب الطالب (اختياري)", type: "tel", value: "", placeholder: "01012345678", hint: "لو الطالب عنده واتساب. سيبه فاضي لو مش عنده." }
           ],
           onSubmit: function (v, close) {
             if (!v.name) { toast("اكتب اسم الطالب"); return; }
-            return API.createStudent({ full_name: v.name, grade_id: v.grade, phone: v.phone, parent_name: v.parent, kind: v.kind })
+            var pwa = waNorm(v.pwa), swa = waNorm(v.swa);
+            if (v.pwa && !pwa) { toast("رقم واتساب ولي الأمر مش مظبوط"); return; }
+            if (v.swa && !swa) { toast("رقم واتساب الطالب مش مظبوط"); return; }
+            return API.createStudent({
+              full_name: v.name, grade_id: v.grade, phone: pwa || null, parent_name: v.parent, kind: v.kind,
+              parent_whatsapp: pwa || null, student_whatsapp: swa || null
+            })
               .then(function (res) {
                 close();
-                showCodesModal("تم إنشاء الحساب", res);
+                showCodesModal("تم إنشاء الحساب", Object.assign({}, res, {
+                  student_name: v.name, parent_name: v.parent, parent_whatsapp: pwa
+                }));
                 screenStudents();
               });
           }
@@ -1105,6 +1165,7 @@
         '<div class="small muted" style="margin-top:6px">' + esc(r.phone || "بدون رقم") + " · " +
         esc(r.method === "instapay" ? "إنستاباي" : r.method === "vodafone" ? "فودافون كاش" : "طريقة تانية") +
         (r.reference ? " · " + esc(r.reference) : "") + " · " + esc(timeAgo(r.created_at)) + "</div>" +
+        (r.phone ? '<div style="margin-top:8px">' + waBtn(r.phone, "أهلاً، معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ". وصلنا طلب اشتراك " + r.full_name + "، محتاجين نتأكد من التحويل.", "راسل واتساب") + "</div>" : "") +
         (r.proof_path ? '<button class="btn btn-ghost btn-sm" style="margin-top:8px" data-proof="' + i + '">عرض إثبات التحويل</button>' : "") +
         '<div class="form-actions" style="margin-top:10px">' +
         '<button class="btn btn-primary btn-sm" data-ok="' + i + '">تفعيل</button>' +
@@ -1148,6 +1209,30 @@
     });
   }
 
+  function editStudent(st, grades, id) {
+    modal({
+      title: "تعديل بيانات " + st.full_name,
+      submit: "حفظ",
+      fields: [
+        { key: "name", label: "اسم الطالب", value: st.full_name },
+        { key: "grade", label: "الصف", type: "select", value: st.grade_id, options: (grades || []).map(function (g) { return { v: g.id, t: g.name }; }) },
+        { key: "parent", label: "اسم ولي الأمر (اختياري)", value: st.parent_name || "" },
+        { key: "pwa", label: "رقم واتساب ولي الأمر", type: "tel", value: st.parent_whatsapp || "", placeholder: "01012345678", hint: "بيتظبط لوحده على صيغة واتساب. سيبه فاضي لو مش عايز رقم." },
+        { key: "swa", label: "رقم واتساب الطالب", type: "tel", value: st.student_whatsapp || "", placeholder: "01012345678", hint: "لو الطالب عنده واتساب. سيبه فاضي لو مش عنده." }
+      ],
+      onSubmit: function (v, close) {
+        if (!v.name) { toast("اكتب اسم الطالب"); return; }
+        var pwa = waNorm(v.pwa), swa = waNorm(v.swa);
+        if (v.pwa && !pwa) { toast("رقم واتساب ولي الأمر مش مظبوط"); return; }
+        if (v.swa && !swa) { toast("رقم واتساب الطالب مش مظبوط"); return; }
+        return API.updateStudent(id, {
+          full_name: v.name, grade_id: v.grade || null, parent_name: v.parent || "",
+          parent_whatsapp: pwa || "", student_whatsapp: swa || ""
+        }).then(function () { close(); toast("تم الحفظ"); screenStudent(id); });
+      }
+    });
+  }
+
   function screenStudent(id) {
     setTop("بيانات الطالب", "الحساب والاشتراك", "#/students");
     view.innerHTML = loadingHtml();
@@ -1171,10 +1256,17 @@
           "<div><b style=\"font-size:16px\">" + esc(st.full_name) + "</b>" +
           '<div class="small muted">' + esc(g ? g.name : "بدون صف") + "</div></div>" +
           '<div style="margin-inline-start:auto">' + statusPill(st) + "</div></div>" +
-          '<div class="kv" style="margin-top:12px"><span class="k">الموبايل</span><span class="v" dir="ltr">' + esc(st.phone || "—") + "</span></div>" +
           '<div class="kv"><span class="k">ولي الأمر</span><span class="v">' + esc(st.parent_name || "—") + "</span></div>" +
+          '<div class="kv" style="margin-top:12px"><span class="k">واتساب ولي الأمر</span><span class="v" dir="ltr">' + esc(waShow(st.parent_whatsapp) || "—") + "</span>" +
+          (waNorm(st.parent_whatsapp) ? '<button class="mini" data-copy="' + esc(waNorm(st.parent_whatsapp)) + '" title="نسخ الرقم">' + icon("copy", 14) + "</button>" : "") + "</div>" +
+          '<div class="kv"><span class="k">واتساب الطالب</span><span class="v" dir="ltr">' + esc(waShow(st.student_whatsapp) || "—") + "</span>" +
+          (waNorm(st.student_whatsapp) ? '<button class="mini" data-copy="' + esc(waNorm(st.student_whatsapp)) + '" title="نسخ الرقم">' + icon("copy", 14) + "</button>" : "") + "</div>" +
           '<div class="kv"><span class="k">النوع</span><span class="v">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span></div>" +
-          '<div style="margin-top:12px">' + waBtn(st.phone, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : ""), "إشعار واتساب لولي الأمر") + "</div>" +
+          '<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">' +
+          waBtn(st.parent_whatsapp, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : ""), "إشعار واتساب لولي الأمر", "واتساب ولي الأمر") +
+          waBtn(st.student_whatsapp, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : "", true), "رسالة واتساب للطالب", "واتساب الطالب") +
+          "</div>" +
+          '<div class="form-actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" id="editStudent">تعديل البيانات والأرقام</button></div>' +
           '<div class="kv"><span class="k">ينتهي في</span><span class="v">' + ((st.kind || "present") === "paid" ? esc(fmtDate(st.expires_at)) + (d !== null ? " (" + (d > 0 ? "باقي " + d + " يوم" : "منتهي") + ")" : "") : "دائم") + "</span></div>" +
           "</div></div>";
 
@@ -1213,7 +1305,7 @@
           var col = pct >= 75 ? "var(--ok)" : pct >= 50 ? "var(--accent)" : "var(--danger)";
           html += '<div class="file-row"><div class="ico" style="background:var(--card-2);color:' + col + ';font-size:12px;font-weight:800">' + pct + "%</div>" +
             '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" + a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div>" +
-            waBtn(st.phone, waText(st, a, titles[a.lesson_id], g ? g.name : "")) + "</div>";
+            waBtn(st.parent_whatsapp, waText(st, a, titles[a.lesson_id], g ? g.name : "")) + "</div>";
         });
         html += "</div></div>";
 
@@ -1237,10 +1329,15 @@
           API.setSubscription(id, "present", 0).then(function () { toast("تم"); screenStudent(id); })
             .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
         };
+        document.getElementById("editStudent").onclick = function () { editStudent(st, grades, id); };
         document.getElementById("resetPin").onclick = function () {
           if (!confirm("توليد رقم سري جديد؟ القديم هيبقى مش شغال.")) return;
-          API.resetPin(id).then(function (res) { showCodesModal("رقم سري جديد", { pin: res.pin, code: st.code }); })
-            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+          API.resetPin(id).then(function (res) {
+            showCodesModal("رقم سري جديد", {
+              pin: res.pin, code: st.code, student_name: st.full_name, parent_name: st.parent_name,
+              parent_whatsapp: st.parent_whatsapp
+            });
+          }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
         };
         document.getElementById("clearSess").onclick = function () {
           if (!confirm("تقفل كل الأجهزة اللي داخلة بحساب الطالب؟")) return;

@@ -391,10 +391,10 @@
         { id: "qn3", quiz_id: "qz1", question_text: "لما السائل يتحوّل لغاز بنسمّي العملية:", options: ["التجمّد", "التبخّر", "التكاثف", "الانصهار"], correct_index: 1, position: 3, created_at: t }
       ],
       students: [
-        { id: "sd1", full_name: "أحمد محمود", grade_id: "gr4", code: "K7M2QX", pin: "1234", parent_code: "P4H7K9XQ", parent_name: "محمود سيد", phone: "01012345678", kind: "present", expires_at: null, is_active: true, created_at: t },
-        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", kind: "paid", expires_at: nowISO(5 * 24), is_active: true, created_at: t },
-        { id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", code: "R6B4YC", pin: "1234", parent_code: "M8Q3RT5N", parent_name: "إبراهيم فتحي", phone: "01234567890", kind: "paid", expires_at: nowISO(-3 * 24), is_active: true, created_at: t },
-        { id: "sd4", full_name: "سلمى عادل", grade_id: "gr1", code: "A9F3JK", pin: "1234", parent_code: "W7X2CJ6B", parent_name: "عادل رشدي", phone: null, kind: "present", expires_at: null, is_active: true, created_at: t }
+        { id: "sd1", full_name: "أحمد محمود", grade_id: "gr4", code: "K7M2QX", pin: "1234", parent_code: "P4H7K9XQ", parent_name: "محمود سيد", phone: "01012345678", parent_whatsapp: "201012345678", student_whatsapp: "201001112223", kind: "present", expires_at: null, is_active: true, created_at: t },
+        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", parent_whatsapp: "201198765432", student_whatsapp: null, kind: "paid", expires_at: nowISO(5 * 24), is_active: true, created_at: t },
+        { id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", code: "R6B4YC", pin: "1234", parent_code: "M8Q3RT5N", parent_name: "إبراهيم فتحي", phone: "01234567890", parent_whatsapp: "201234567890", student_whatsapp: null, kind: "paid", expires_at: nowISO(-3 * 24), is_active: true, created_at: t },
+        { id: "sd4", full_name: "سلمى عادل", grade_id: "gr1", code: "A9F3JK", pin: "1234", parent_code: "W7X2CJ6B", parent_name: "عادل رشدي", phone: null, parent_whatsapp: null, student_whatsapp: null, kind: "present", expires_at: null, is_active: true, created_at: t }
       ],
       views: [
         { id: "vw1", student_id: "sd1", lesson_id: "ls1", viewed_at: nowISO(-30) },
@@ -1191,10 +1191,22 @@
     },
     createStudent: function (row) {
       if (LIVE && !DEMO_ONLY) {
+        var pwa = row.parent_whatsapp || row.phone || null;
         return rpc("teacher_create_student", {
           p_full_name: row.full_name, p_grade_id: row.grade_id,
-          p_phone: row.phone || null, p_parent_name: row.parent_name || null,
+          p_phone: pwa, p_parent_name: row.parent_name || null,
           p_kind: row.kind || "present"
+        }).then(function (res) {
+          /* أرقام الواتساب بتتحفظ بعد الإنشاء — قاعدة البيانات بتملّي
+             رقم ولي الأمر من phone لوحدها، والتعديل بيضيف رقم الطالب. */
+          if (!res || !res.student_id || (!pwa && !row.student_whatsapp)) return res;
+          return rpc("teacher_update_student", {
+            p_student_id: res.student_id,
+            p_parent_whatsapp: pwa,
+            p_student_whatsapp: row.student_whatsapp || null
+          }).then(function (u) {
+            return Object.assign({}, res, { parent_whatsapp: (u && u.parent_whatsapp) || pwa });
+          }).catch(function () { return res; });
         });
       }
       var alpha = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -1206,6 +1218,7 @@
       var st = {
         id: nid(), full_name: row.full_name, grade_id: row.grade_id, code: code, pin: pin,
         parent_code: pcode, parent_name: row.parent_name || null, phone: row.phone || null,
+        parent_whatsapp: row.parent_whatsapp || row.phone || null, student_whatsapp: row.student_whatsapp || null,
         kind: row.kind === "paid" ? "paid" : "present",
         expires_at: row.kind === "paid" ? new Date(Date.now() + 30 * 864e5).toISOString() : null,
         is_active: true, created_at: new Date().toISOString()
@@ -1227,7 +1240,16 @@
       return Promise.resolve();
     },
     updateStudent: function (id, row) {
-      if (LIVE && !DEMO_ONLY) return patch("students", id, row);
+      if (LIVE && !DEMO_ONLY) {
+        return rpc("teacher_update_student", {
+          p_student_id: id,
+          p_full_name: row.full_name == null ? null : row.full_name,
+          p_grade_id: row.grade_id || null,
+          p_parent_name: row.parent_name == null ? null : row.parent_name,
+          p_parent_whatsapp: row.parent_whatsapp == null ? null : row.parent_whatsapp,
+          p_student_whatsapp: row.student_whatsapp == null ? null : row.student_whatsapp
+        });
+      }
       return demoPatch("students", id, row);
     },
     deleteStudent: function (id) {
@@ -1296,7 +1318,8 @@
         function gen(n) { var o = ""; for (var i = 0; i < n; i++) o += alpha.charAt(Math.floor(Math.random() * alpha.length)); return o; }
         st = {
           id: nid(), full_name: r.full_name, grade_id: r.grade_id, code: gen(6), pin: String(Math.floor(Math.random() * 10000)).padStart(4, "0"),
-          parent_code: gen(8), parent_name: null, phone: r.phone, kind: "paid", expires_at: null, is_active: true,
+          parent_code: gen(8), parent_name: null, phone: r.phone, parent_whatsapp: r.phone || null, student_whatsapp: null,
+          kind: "paid", expires_at: null, is_active: true,
           created_at: new Date().toISOString()
         };
         demo.db.students.push(st);
