@@ -178,6 +178,7 @@
         tile("book", "إدارة المحتوى", "مراحل ← صفوف ← وحدات ← دروس", "#/stages") +
         tile("users", "الطلبة", students.length + " حساب · أكواد واشتراكات", "#/students") +
         tile("gear", "إعدادات الصفحة", "الاسم ورقم الدفع والعلامة المائية", "#/settings") +
+        tile("palette", "المظهر", "لون المنصة والوضع الليلي", "#/themes") +
         tile("globe", "الموقع للطلبة", "افتح الصفحة الرئيسية", "index.html") +
         (!E.LIVE ? '<a class="tile" href="#" id="resetDemo"><div class="ico">' + icon("refresh", 19) + "</div><b>استعادة البيانات التجريبية</b><span>يرجّع المحتوى الافتراضي</span></a>" : "") +
         "</div></div>";
@@ -590,6 +591,68 @@
     });
   }
 
+  /* ---------------- المظهر ---------------- */
+  var THEME_COLORS = [
+    ["teal", "أخضر", "#0d9488"],
+    ["blue", "أزرق", "#2563eb"],
+    ["purple", "بنفسجي", "#7c3aed"],
+    ["maroon", "عنابي", "#9f1239"],
+    ["orange", "برتقالي", "#ea580c"],
+    ["turquoise", "تركواز", "#0891b2"]
+  ];
+
+  function saveTheme(patch) {
+    settings = Object.assign({}, settings, patch);
+    if (E.applyTheme) E.applyTheme(settings);
+    return API.saveSettings(patch).then(function () {
+      toast("تم الحفظ — التغيير ظاهر على كل الصفحات");
+      screenThemes();
+    }).catch(function (e) { toast("مشكلة في الحفظ: " + errMsg(e)); });
+  }
+
+  function screenThemes() {
+    setTop("المظهر", "لون المنصة والوضع الليلي", "#/");
+    API.getSettings().then(function (s) {
+      settings = s;
+      var cur = s.theme_color || "teal";
+      var mode = s.theme_mode === "dark" ? "dark" : "light";
+      var html = '<div class="section" style="padding-top:16px"><div class="form-card">' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">لون المنصة</h2>' +
+        '<p class="small muted" style="margin-bottom:14px">بيتغيّر في الموقع، صفحة الطالب، تقرير ولي الأمر، واللوحة.</p>' +
+        '<div class="swatches">' +
+        THEME_COLORS.map(function (c) {
+          return '<button class="swatch' + (c[0] === cur ? " on" : "") + '" data-color="' + c[0] + '" ' +
+            'style="--sw:' + c[2] + '" aria-label="' + esc(c[1]) + '">' +
+            '<span class="dot"></span><span class="nm">' + esc(c[1]) + "</span>" +
+            (c[0] === cur ? '<span class="tick">' + icon("check", 14) + "</span>" : "") +
+            "</button>";
+        }).join("") +
+        "</div>" +
+        '<div class="divider"></div>' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">الوضع</h2>' +
+        '<p class="small muted" style="margin-bottom:12px">الوضع الليلي بيغيّر الخلفيات والنصوص كلها، مش بيعكس الألوان بس.</p>' +
+        '<div class="seg" id="modeSeg">' +
+        '<button data-mode="light" class="' + (mode === "light" ? "on" : "") + '">' + icon("sun", 17) + " فاتح</button>" +
+        '<button data-mode="dark" class="' + (mode === "dark" ? "on" : "") + '">' + icon("moon", 17) + " ليلي</button>" +
+        "</div>" +
+        '<div class="hint" style="margin-top:16px">الإعداد بيتحفظ على حسابك، فأي جهاز تفتح منه المنصة هيظهر بنفس الشكل.</div>' +
+        "</div></div>" +
+        '<div class="section" style="margin-top:14px"><div class="form-card">' +
+        '<div style="display:flex;align-items:center;gap:12px"><span class="ic-wrap">' + icon("eye", 18) + "</span>" +
+        '<div class="small muted">جرّب تنقّل بين الأقسام بعد التغيير — اللون بيفضل ثابت.</div></div>' +
+        "</div></div>";
+      view.innerHTML = html;
+      view.querySelectorAll("[data-color]").forEach(function (b) {
+        b.onclick = function () { saveTheme({ theme_color: b.getAttribute("data-color") }); };
+      });
+      view.querySelectorAll("#modeSeg button").forEach(function (b) {
+        b.onclick = function () { saveTheme({ theme_mode: b.getAttribute("data-mode") }); };
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+
   /* ---------------- الإعدادات ---------------- */
   function screenSettings() {
     setTop("إعدادات الصفحة", "بيانات المدرس", "#/");
@@ -615,7 +678,10 @@
         '<div class="divider"></div>' +
         '<div class="field"><label>رقم استلام الدفع</label><input type="text" id="sPay" dir="ltr" value="' + esc(s.payment_number || "") + '" placeholder="01012345678">' +
         '<div class="hint">الرقم اللي بيظهر للطالب في صفحة الاشتراك.</div></div>' +
-        '<div class="field"><label>طرق الدفع</label><input type="text" id="sMethods" value="' + esc(s.payment_methods || "فودافون كاش · إنستاباي") + '"></div>' +
+        '<div class="field-row"><div class="field"><label>فودافون كاش</label><input type="text" id="sVf" dir="ltr" value="' + esc(s.vodafone_cash || "") + '" placeholder="01012345678"></div>' +
+        '<div class="field"><label>إنستاباي</label><input type="text" id="sIp" dir="ltr" value="' + esc(s.instapay || "") + '" placeholder="name@instapay"></div></div>' +
+        '<div class="field"><label>سعر الاشتراك الشهري</label><input type="text" id="sPrice" value="' + esc(s.monthly_price || "") + '" placeholder="مثال: ١٠٠ جنيه"><div class="hint">بيظهر في صفحة الاشتراك جنب خطوات الدفع.</div></div>' +
+        '<div class="field"><label>طرق الدفع (نص عام)</label><input type="text" id="sMethods" value="' + esc(s.payment_methods || "فودافون كاش · إنستاباي") + '"></div>' +
         '<div class="field"><label>ملاحظة للطالب في صفحة الاشتراك (اختياري)</label><textarea id="sSubNote" placeholder="مثال: سعر الاشتراك الشهري ١٠٠ جنيه">' + esc(s.subscribe_note || "") + "</textarea></div>" +
         '<button class="btn btn-primary btn-block" id="saveSettings">حفظ الإعدادات</button>' +
         "</div></div>";
@@ -632,6 +698,9 @@
           phone: document.getElementById("sPhone").value.trim() || null,
           whatsapp: document.getElementById("sWa").value.trim() || null,
           payment_number: document.getElementById("sPay").value.trim() || null,
+          vodafone_cash: document.getElementById("sVf").value.trim() || null,
+          instapay: document.getElementById("sIp").value.trim() || null,
+          monthly_price: document.getElementById("sPrice").value.trim() || null,
           payment_methods: document.getElementById("sMethods").value.trim() || null,
           subscribe_note: document.getElementById("sSubNote").value.trim() || null
         }).then(function () { toast("تم الحفظ"); btn.disabled = false; screenSettings(); })
@@ -1013,6 +1082,7 @@
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);
     if (p[0] === "settings") return screenSettings();
+    if (p[0] === "themes") return screenThemes();
     return screenHome();
   }
 
@@ -1021,6 +1091,7 @@
     if (bar) bar.hidden = E.LIVE;
     API.getSettings().then(function (s) {
       settings = s;
+      if (E.applyTheme) E.applyTheme(settings);
       window.addEventListener("hashchange", route);
       route();
     }).catch(function (e) {

@@ -588,14 +588,18 @@
     API.listGrades().then(function (grades) {
       var num = settings.payment_number || "";
       var methods = settings.payment_methods || "فودافون كاش · إنستاباي";
+      var price = settings.monthly_price || "";
+      var vf = settings.vodafone_cash || settings.payment_number || "";
+      var ip = settings.instapay || "";
       var note = settings.subscribe_note || "";
       var preName = ME.kind === "student" ? (ME.full_name || "") : "";
       var preGrade = ME.kind === "student" ? (ME.grade_id || "") : "";
 
       var html = '<div class="section" style="padding-top:16px"><div class="form-card">' +
         '<h2 style="font-size:17px;font-weight:800;margin-bottom:12px">خطوات الاشتراك</h2>' +
+        (price ? '<div class="price-box"><span>سعر الاشتراك الشهري</span><b>' + esc(price) + "</b></div>" : "") +
         '<ol class="steps">' +
-        "<li>حوّل المبلغ على رقم <b dir=\"ltr\">" + esc(num || "—") + "</b> (" + esc(methods) + ")</li>" +
+        "<li>حوّل المبلغ" + (price ? " (" + esc(price) + ")" : "") + " على رقم <b dir=\"ltr\">" + esc(vf || num || "—") + "</b>" + (vf && ip ? " (فودافون كاش) أو <b dir=\"ltr\">" + esc(ip) + "</b> (إنستاباي)" : " (" + esc(methods) + ")") + "</li>" +
         "<li>صوّر إيصال التحويل</li>" +
         "<li>املأ البيانات تحت وارفع الصورة</li>" +
         "<li>المدرس هيفعّل حسابك ويبعتلك الكود</li>" +
@@ -994,6 +998,7 @@
     return Promise.all([API.getSettings(), API.whoami()]).then(function (r) {
       settings = r[0] || {};
       ME = r[1] || { kind: "anon" };
+      if (E.applyTheme) E.applyTheme(settings);
       document.title = ((settings.site_title || "منصة التميز في العلوم") + (settings.teacher_name ? " — " + settings.teacher_name : ""));
       var bar = document.getElementById("demoBar");
       if (bar) bar.hidden = E.LIVE;

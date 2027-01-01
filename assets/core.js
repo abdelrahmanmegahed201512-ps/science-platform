@@ -112,6 +112,9 @@
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    palette: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="9.5" r="1.2"/><circle cx="15" cy="9.5" r="1.2"/><circle cx="9.6" cy="15" r="1.2"/><circle cx="14.6" cy="15" r="1.2"/>',
+    moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5a1 1 0 0 0-1 1v8.5A1.5 1.5 0 0 0 5.5 15"/>'
   };
   function icon(name, size, cls) {
@@ -322,7 +325,11 @@
         headline: "مدرس العلوم — ابتدائي · إعدادي · ثانوي",
         bio: "بشرح العلوم بأسلوب بسيط ومرتب: فيديو لكل درس، ملازم PDF تفتحها جوه المنصة، وامتحان قصير بعد كل درس تشوف نتيجته في نفس اللحظة.",
         photo_path: null, phone: null, whatsapp: null,
-        watermark_text: "منصة التميز في العلوم"
+        watermark_text: "منصة التميز في العلوم",
+        theme_color: "teal", theme_mode: "light",
+        payment_number: null, payment_methods: "فودافون كاش · إنستاباي",
+        vodafone_cash: null, instapay: null, monthly_price: null,
+        subscribe_note: null
       },
       stages: [
         { id: "st1", name: "المرحلة الابتدائية", description: "الصف الرابع والخامس والسادس", position: 1, created_at: t },
@@ -880,6 +887,20 @@
 
   demoLoad();
 
+  /* ---------------- المظهر: اللون + الوضع الليلي ---------------- */
+  var THEMES = ["teal", "blue", "purple", "maroon", "orange", "turquoise"];
+  function applyTheme(s) {
+    s = s || {};
+    var color = THEMES.indexOf(s.theme_color) >= 0 ? s.theme_color : "teal";
+    var mode = s.theme_mode === "dark" ? "dark" : "light";
+    var d = document.documentElement;
+    d.setAttribute("data-theme", color);
+    d.setAttribute("data-mode", mode);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", mode === "dark" ? "#0b1220" : "#f4f8f7");
+    try { localStorage.setItem("edu_theme", JSON.stringify({ color: color, mode: mode })); } catch (e) {}
+  }
+
   /* تحويل التطبيق لوضع المعاينة وقت التشغيل (لو السيرفر مش رادّ) */
   function forceDemo() {
     DEMO_ONLY = true;
@@ -906,6 +927,8 @@
     sortPos: sortPos,
     groupViews: groupViews,
     icon: icon,
-    forceDemo: forceDemo
+    forceDemo: forceDemo,
+    applyTheme: applyTheme,
+    THEMES: THEMES
   };
 })();
