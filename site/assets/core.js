@@ -455,6 +455,7 @@
     try { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(DEMO_SESSION_KEY); } catch (e) {}
     demo.session = null;
     demoLoad();
+
   }
   function nid() { return "d" + Math.random().toString(36).slice(2, 10); }
   function demoInsert(table, row) {
@@ -1582,6 +1583,15 @@
   };
 
   demoLoad();
+
+  /* ---------------- تطبيق الموبايل (PWA) ----------------
+     تسجيل الـService Worker على طول، عشان المتصفح يعرض
+     «إضافة إلى الشاشة الرئيسية» من غير ما حد يشغّل الإشعارات. */
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    });
+  }
 
   /* ---------------- المظهر: اللون + الوضع الليلي ---------------- */
   var THEMES = ["teal", "blue", "purple", "maroon", "orange", "turquoise"];

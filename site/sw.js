@@ -5,8 +5,41 @@
    يدوس عليه بيفتح المنصة على الصفحة اللي تخصه.
    ========================================================= */
 
-self.addEventListener("install", function () {
+var SHELL_CACHE = "edu-shell-v1";
+
+self.addEventListener("install", function (event) {
   self.skipWaiting();
+  event.waitUntil(cacheShell());
+});
+
+/* بنحفظ صفحة البداية بس، عشان لو النت قطع وقت الفتح
+   تفتح على صفحة بسيطة بدل شاشة الخطأ. أي حاجة تانية
+   بتيجي من الشبكة زي ما هي (مفيش كاش للجافاسكريبت). */
+function cacheShell() {
+  try {
+    return caches.open(SHELL_CACHE).then(function (c) {
+      return c.addAll(["./index.html", "./admin.html"]).catch(function () {});
+    }).catch(function () {});
+  } catch (e) {
+    return Promise.resolve();
+  }
+}
+
+self.addEventListener("fetch", function (event) {
+  var req = event.request;
+  if (req.method !== "GET") return;
+  var url;
+  try { url = new URL(req.url); } catch (e) { return; }
+  if (url.origin !== self.location.origin) return;
+
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req).catch(function () {
+        var page = /admin\.html/.test(url.pathname) ? "./admin.html" : "./index.html";
+        return caches.match(page).then(function (r) { return r || Response.error(); });
+      })
+    );
+  }
 });
 
 self.addEventListener("activate", function (event) {
