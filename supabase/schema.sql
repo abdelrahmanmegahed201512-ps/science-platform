@@ -1,0 +1,1036 @@
+-- =========================================================
+--  «منصة التميز في العلوم» — قاعدة البيانات (النسخة الكاملة)
+--  -----------------------------------------------------
+--  الطريقة:
+--   1) افتح مشروعك على supabase.com
+--   2) من القائمة الجانبية: SQL Editor ← New query
+--   3) الصق الملف ده كله ← Run
+--  السكربت آمن لو شغّلته أكتر من مرة: بيستخدم if not exists
+--  وبيعيد بناء السياسات من الأول، فلو عندك نسخة قديمة ده
+--  بيرقّيها من غير ما يمسح بياناتك.
+-- =========================================================
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
+-- ---------------------------------------------------------
+-- 1) المحتوى
+-- ---------------------------------------------------------
+create table if not exists public.site_settings (
+  id             int primary key default 1 check (id = 1),
+  site_title     text not null default 'منصة التميز في العلوم',
+  teacher_name   text not null default 'د. عبد الرحمن مجاهد',
+  headline       text default 'مدرس العلوم — ابتدائي · إعدادي · ثانوي',
+  bio            text,
+  photo_path     text,
+  phone          text,
+  whatsapp       text,
+  watermark_text text default 'منصة التميز في العلوم',
+  updated_at     timestamptz not null default now()
+);
+
+-- أعمدة المظهر وبيانات الدفع — بتتضاف بأمان على قاعدة شغالة (idempotent)
+alter table public.site_settings add column if not exists theme_color   text not null default 'teal';
+alter table public.site_settings add column if not exists theme_mode    text not null default 'light';
+alter table public.site_settings add column if not exists vodafone_cash text;
+alter table public.site_settings add column if not exists instapay      text;
+alter table public.site_settings add column if not exists monthly_price text;
+alter table public.site_settings add column if not exists bg_path     text;
+alter table public.site_settings add column if not exists bg_opacity  int not null default 45;
+alter table public.site_settings add column if not exists watermark_opacity int not null default 16;
+alter table public.site_settings add column if not exists bg_path_dark text;
+alter table public.site_settings add column if not exists payment_number   text;
+alter table public.site_settings add column if not exists payment_methods  text default 'فودافون كاش · إنستاباي';
+alter table public.site_settings add column if not exists subscribe_note   text;
+
+create table if not exists public.stages (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  description text,
+  position    int  not null default 1,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.grades (
+  id         uuid primary key default gen_random_uuid(),
+  stage_id   uuid not null references public.stages(id) on delete cascade,
+  name       text not null,
+  position   int  not null default 1,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.units (
+  id           uuid primary key default gen_random_uuid(),
+  grade_id     uuid not null references public.grades(id) on delete cascade,
+  title        text not null,
+  description  text,
+  position     int  not null default 1,
+  is_published boolean not null default true,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.lessons (
+  id           uuid primary key default gen_random_uuid(),
+  unit_id      uuid not null references public.units(id) on delete cascade,
+  title        text not null,
+  description  text,
+  video_source text not null default 'youtube' check (video_source in ('youtube','upload','none')),
+  youtube_url  text,
+  video_path   text,
+  position     int  not null default 1,
+  is_published boolean not null default true,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.lesson_files (
+  id           uuid primary key default gen_random_uuid(),
+  lesson_id    uuid not null references public.lessons(id) on delete cascade,
+  title        text not null,
+  storage_path text not null,
+  size_bytes   bigint,
+  position     int not null default 1,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.quizzes (
+  id           uuid primary key default gen_random_uuid(),
+  lesson_id    uuid not null unique references public.lessons(id) on delete cascade,
+  title        text not null default 'امتحان قصير',
+  is_published boolean not null default true,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.questions (
+  id            uuid primary key default gen_random_uuid(),
+  quiz_id       uuid not null references public.quizzes(id) on delete cascade,
+  question_text text not null,
+  options       jsonb not null,
+  correct_index int  not null default 0 check (correct_index >= 0),
+  position      int  not null default 1,
+  created_at    timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------
+-- 2) الحسابات: طلبة + أولياء أمور
+-- ---------------------------------------------------------
+create table if not exists public.students (
+  id              uuid primary key default gen_random_uuid(),
+  full_name       text not null,
+  grade_id        uuid references public.grades(id) on delete set null,
+  code            text not null,                 -- 6 خانات، محفوظة بدون شرطات
+  pin_hash        text not null,
+  parent_code     text not null,                 -- 8 خانات
+  parent_name     text,
+  phone           text,
+  kind            text not null default 'present' check (kind in ('present','paid')),
+  expires_at      timestamptz,
+  is_active       boolean not null default true,
+  failed_attempts int not null default 0,
+  locked_until    timestamptz,
+  created_at      timestamptz not null default now()
+);
+-- لو الجدول موجود من نسخة أقدم
+alter table public.students add column if not exists kind       text not null default 'present';
+alter table public.students add column if not exists expires_at timestamptz;
+
+create unique index if not exists uq_students_code   on public.students(upper(code));
+create unique index if not exists uq_students_pcode  on public.students(upper(parent_code));
+
+-- ربط جلسة Supabase (المستخدم المجهول) بالطالب أو ولي الأمر
+create table if not exists public.student_sessions (
+  user_id    uuid primary key,
+  student_id uuid not null references public.students(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.parent_sessions (
+  user_id    uuid primary key,
+  student_id uuid not null references public.students(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------
+-- 3) التتبّع
+-- ---------------------------------------------------------
+create table if not exists public.lesson_views (
+  id         uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id) on delete cascade,
+  lesson_id  uuid not null references public.lessons(id) on delete cascade,
+  viewed_at  timestamptz not null default now()
+);
+create index if not exists idx_views_student on public.lesson_views(student_id, viewed_at desc);
+
+create table if not exists public.quiz_attempts (
+  id         uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id) on delete cascade,
+  quiz_id    uuid references public.quizzes(id) on delete set null,
+  lesson_id  uuid references public.lessons(id) on delete set null,
+  correct    int not null default 0,
+  total      int not null default 0,
+  answers    jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_attempts_student on public.quiz_attempts(student_id, created_at desc);
+
+-- طلبات الاشتراك / التفعيل (دفع يدوي: فودافون كاش أو إنستاباي)
+create table if not exists public.subscription_requests (
+  id          uuid primary key default gen_random_uuid(),
+  student_id  uuid references public.students(id) on delete set null,
+  full_name   text not null,
+  grade_id    uuid references public.grades(id) on delete set null,
+  phone       text,
+  method      text default 'vodafone',      -- vodafone | instapay | other
+  reference   text,                          -- رقم التحويل أو ملاحظة
+  proof_path  text,                          -- صورة إثبات التحويل
+  provider    text not null default 'manual',-- manual الآن، وأي بوابة دفع بعدين تكتب اسمها
+  status      text not null default 'pending' check (status in ('pending','approved','rejected')),
+  note        text,
+  created_at  timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+create index if not exists idx_requests_status on public.subscription_requests(status, created_at desc);
+
+-- فهارس المحتوى
+create index if not exists idx_grades_stage   on public.grades(stage_id, position);
+create index if not exists idx_units_grade    on public.units(grade_id, position);
+create index if not exists idx_lessons_unit   on public.lessons(unit_id, position);
+create index if not exists idx_files_lesson   on public.lesson_files(lesson_id, position);
+create index if not exists idx_questions_quiz on public.questions(quiz_id, position);
+create index if not exists idx_students_grade on public.students(grade_id);
+
+-- صف الإعدادات الوحيد
+insert into public.site_settings (id, bio)
+values (1, 'بشرح العلوم بأسلوب بسيط ومرتب: فيديو لكل درس، ملازم PDF تفتحها جوه المنصة، وامتحان قصير بعد كل درس تشوف نتيجته في نفس اللحظة.')
+on conflict (id) do nothing;
+
+-- ---------------------------------------------------------
+-- 4) دوال مساعدة
+-- ---------------------------------------------------------
+
+-- إعدادات داخلية مش مقروءة من الموقع (RLS مفعّل من غير أي policy،
+-- فمحدش يقدر يقراها غير الدوال اللي تحت). الإيميل هنا هو إيميل
+-- المدرس الوحيد اللي بيتعامل كمالك للمنصة.
+create table if not exists public.app_config (
+  key        text primary key,
+  value      text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.app_config enable row level security;
+insert into public.app_config (key, value)
+values ('teacher_email', 'abdelrahmanmegahed201512@gmail.com')
+on conflict (key) do nothing;
+
+-- المدرس = الحساب اللي إيمه بالظبط الإيميل اللي في app_config
+-- (أي حساب تاني — حتى لو معمول بإيميل — مش مدرس)
+create or replace function public.is_teacher()
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select lower(coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'email', ''))
+       = coalesce(
+           (select lower(value) from public.app_config where key = 'teacher_email'),
+           'abdelrahmanmegahed201512@gmail.com'
+         );
+$$;
+
+-- الطالب أو ولي الأمر المرتبط بالمستخدم الحالي
+create or replace function public.my_student_id()
+returns uuid
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(
+    (select student_id from public.student_sessions where user_id = auth.uid()),
+    (select student_id from public.parent_sessions  where user_id = auth.uid())
+  );
+$$;
+
+-- حالة الاشتراك: حضوري = دائم، مدفوع = لحد تاريخ الانتهاء
+create or replace function public.student_is_active(p_active boolean, p_kind text, p_expires timestamptz)
+returns boolean
+language sql stable
+as $$
+  select coalesce(p_active, false)
+     and (
+       coalesce(p_kind, 'present') = 'present'
+       or (p_expires is not null and p_expires > now())
+     );
+$$;
+
+create or replace function public.student_status(p_active boolean, p_kind text, p_expires timestamptz)
+returns text
+language sql stable
+as $$
+  select case
+    when not coalesce(p_active, false) then 'suspended'
+    when coalesce(p_kind, 'present') = 'present' then 'active'
+    when p_expires is null then 'pending'
+    when p_expires > now() then 'active'
+    else 'expired'
+  end;
+$$;
+
+-- هل المستخدم الحالي يقدر يشوف محتوى الصف ده؟
+create or replace function public.can_see_grade(gid uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.is_teacher()
+      or exists (
+        select 1 from public.student_sessions ss
+        join public.students st on st.id = ss.student_id
+        where ss.user_id = auth.uid()
+          and st.grade_id = gid
+          and public.student_is_active(st.is_active, st.kind, st.expires_at)
+      )
+      or exists (
+        select 1 from public.parent_sessions ps
+        join public.students st on st.id = ps.student_id
+        where ps.user_id = auth.uid()
+          and st.grade_id = gid
+          and public.student_is_active(st.is_active, st.kind, st.expires_at)
+      );
+$$;
+
+-- هل المستخدم الحالي يقدر يقرأ الملف ده من التخزين؟
+create or replace function public.can_read_file(p_path text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.is_teacher()
+      or exists (
+        select 1 from public.lesson_files f
+        join public.lessons l on l.id = f.lesson_id
+        join public.units  u on u.id = l.unit_id
+        where f.storage_path = p_path and l.is_published and public.can_see_grade(u.grade_id)
+      )
+      or exists (
+        select 1 from public.lessons l
+        join public.units u on u.id = l.unit_id
+        where l.video_path = p_path and l.is_published and public.can_see_grade(u.grade_id)
+      );
+$$;
+
+create or replace function public.norm_code(t text)
+returns text
+language sql immutable
+as $$ select upper(regexp_replace(coalesce(t, ''), '[^A-Za-z0-9]', '', 'g')) $$;
+
+create or replace function public.gen_code(p_len int)
+returns text
+language plpgsql volatile
+as $$
+declare
+  a text := '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  r text := '';
+  i int;
+begin
+  for i in 1..p_len loop
+    r := r || substr(a, 1 + floor(random() * length(a))::int, 1);
+  end loop;
+  return r;
+end;
+$$;
+
+-- ---------------------------------------------------------
+-- 5) الصلاحيات (RLS)
+-- ---------------------------------------------------------
+alter table public.site_settings    enable row level security;
+alter table public.stages           enable row level security;
+alter table public.grades           enable row level security;
+alter table public.units            enable row level security;
+alter table public.lessons          enable row level security;
+alter table public.lesson_files     enable row level security;
+alter table public.quizzes          enable row level security;
+alter table public.questions        enable row level security;
+alter table public.students         enable row level security;
+alter table public.student_sessions enable row level security;
+alter table public.parent_sessions  enable row level security;
+alter table public.lesson_views     enable row level security;
+alter table public.quiz_attempts    enable row level security;
+alter table public.subscription_requests enable row level security;
+
+-- الإعدادات: قراءة للجميع، كتابة للمدرس
+drop policy if exists "settings read"  on public.site_settings;
+drop policy if exists "settings write" on public.site_settings;
+create policy "settings read"  on public.site_settings for select to anon, authenticated using (true);
+create policy "settings write" on public.site_settings for all    to authenticated using (public.is_teacher()) with check (public.is_teacher());
+
+-- المراحل والصفوف: أسماؤها مش سر، والكتابة للمدرس
+drop policy if exists "stages read"  on public.stages;
+drop policy if exists "stages write" on public.stages;
+create policy "stages read"  on public.stages for select to anon, authenticated using (true);
+create policy "stages write" on public.stages for all    to authenticated using (public.is_teacher()) with check (public.is_teacher());
+
+drop policy if exists "grades read"  on public.grades;
+drop policy if exists "grades write" on public.grades;
+create policy "grades read"  on public.grades for select to anon, authenticated using (true);
+create policy "grades write" on public.grades for all    to authenticated using (public.is_teacher()) with check (public.is_teacher());
+
+-- الوحدات: المدرس يشوف كل حاجة، والطالب/ولي الأمر صفهم بس
+drop policy if exists "units read"  on public.units;
+drop policy if exists "units write" on public.units;
+create policy "units read"  on public.units for select to authenticated
+  using (public.is_teacher() or (is_published and public.can_see_grade(grade_id)));
+create policy "units write" on public.units for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+drop policy if exists "lessons read"  on public.lessons;
+drop policy if exists "lessons write" on public.lessons;
+create policy "lessons read"  on public.lessons for select to authenticated
+  using (
+    public.is_teacher()
+    or (is_published and exists (
+      select 1 from public.units u where u.id = lessons.unit_id and public.can_see_grade(u.grade_id)
+    ))
+  );
+create policy "lessons write" on public.lessons for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+drop policy if exists "files read"  on public.lesson_files;
+drop policy if exists "files write" on public.lesson_files;
+create policy "files read"  on public.lesson_files for select to authenticated
+  using (
+    public.is_teacher()
+    or exists (
+      select 1 from public.lessons l
+      join public.units u on u.id = l.unit_id
+      where l.id = lesson_files.lesson_id and l.is_published and public.can_see_grade(u.grade_id)
+    )
+  );
+create policy "files write" on public.lesson_files for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+drop policy if exists "quizzes read"  on public.quizzes;
+drop policy if exists "quizzes write" on public.quizzes;
+create policy "quizzes read"  on public.quizzes for select to authenticated
+  using (
+    public.is_teacher()
+    or (is_published and exists (
+      select 1 from public.lessons l
+      join public.units u on u.id = l.unit_id
+      where l.id = quizzes.lesson_id and l.is_published and public.can_see_grade(u.grade_id)
+    ))
+  );
+create policy "quizzes write" on public.quizzes for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+-- الأسئلة: المدرس بس (الطالب بياخدها من الدالة الآمنة)
+drop policy if exists "questions read"  on public.questions;
+drop policy if exists "questions write" on public.questions;
+create policy "questions read"  on public.questions for select to authenticated using (public.is_teacher());
+create policy "questions write" on public.questions for all    to authenticated using (public.is_teacher()) with check (public.is_teacher());
+
+-- الطلبة: المدرس بس (الطالب بياخد بياناته من whoami)
+drop policy if exists "students read"  on public.students;
+drop policy if exists "students write" on public.students;
+create policy "students read"  on public.students for select to authenticated using (public.is_teacher());
+create policy "students write" on public.students for all    to authenticated using (public.is_teacher()) with check (public.is_teacher());
+
+-- جداول الجلسات: مفيش سياسات خالص = محدش يوصلها مباشرة
+drop policy if exists "ss none" on public.student_sessions;
+drop policy if exists "ps none" on public.parent_sessions;
+
+-- التتبّع: المدرس يشوف الكل، والطالب/ولي الأمر يشوفوا بتاعهم بس
+drop policy if exists "views read"  on public.lesson_views;
+drop policy if exists "views write" on public.lesson_views;
+create policy "views read" on public.lesson_views for select to authenticated
+  using (public.is_teacher() or student_id = public.my_student_id());
+create policy "views write" on public.lesson_views for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+drop policy if exists "attempts read"  on public.quiz_attempts;
+drop policy if exists "attempts write" on public.quiz_attempts;
+create policy "attempts read" on public.quiz_attempts for select to authenticated
+  using (public.is_teacher() or student_id = public.my_student_id());
+create policy "attempts write" on public.quiz_attempts for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+-- طلبات الاشتراك: الإضافة من الدالة الآمنة، والقراءة للمدرس ولصاحب الطلب
+drop policy if exists "requests read"   on public.subscription_requests;
+drop policy if exists "requests write"  on public.subscription_requests;
+drop policy if exists "requests own"    on public.subscription_requests;
+create policy "requests read"  on public.subscription_requests for select to authenticated using (public.is_teacher());
+create policy "requests own"   on public.subscription_requests for select to authenticated using (student_id = public.my_student_id());
+create policy "requests write" on public.subscription_requests for all    to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+-- ---------------------------------------------------------
+-- 6) دوال الدخول
+-- ---------------------------------------------------------
+
+-- مين أنا؟ (بتتنادى بعد كل فتح للموقع)
+create or replace function public.whoami()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  v_kind text;
+  v_st   public.students;
+  v_grade text;
+begin
+  if public.is_teacher() then
+    return jsonb_build_object('kind', 'teacher');
+  end if;
+
+  select st.* into v_st
+  from public.student_sessions ss
+  join public.students st on st.id = ss.student_id
+  where ss.user_id = auth.uid() and st.is_active
+  limit 1;
+
+  if v_st.id is not null then
+    select name into v_grade from public.grades where id = v_st.grade_id;
+    return jsonb_build_object('kind','student','student_id',v_st.id,'full_name',v_st.full_name,
+      'code',v_st.code,'grade_id',v_st.grade_id,'grade_name',v_grade,'phone',v_st.phone,
+      'student_kind',v_st.kind,'expires_at',v_st.expires_at,
+      'status',public.student_status(v_st.is_active, v_st.kind, v_st.expires_at));
+  end if;
+
+  select st.* into v_st
+  from public.parent_sessions ps
+  join public.students st on st.id = ps.student_id
+  where ps.user_id = auth.uid() and st.is_active
+  limit 1;
+
+  if v_st.id is not null then
+    select name into v_grade from public.grades where id = v_st.grade_id;
+    return jsonb_build_object('kind','parent','student_id',v_st.id,'full_name',v_st.full_name,
+      'code',v_st.code,'grade_id',v_st.grade_id,'grade_name',v_grade);
+  end if;
+
+  return jsonb_build_object('kind','anon');
+end;
+$$;
+
+-- دخول الطالب: كود + رقم سري
+create or replace function public.student_login(p_code text, p_pin text)
+returns jsonb
+language plpgsql volatile security definer set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_st  public.students;
+  v_grade text;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'الجلسة مش جاهزة — حدّث الصفحة وجرّب تاني');
+  end if;
+
+  select * into v_st from public.students
+   where upper(code) = public.norm_code(p_code) limit 1;
+
+  if v_st.id is null then
+    return jsonb_build_object('ok', false, 'error', 'الكود أو الرقم السري غلط');
+  end if;
+
+  if not v_st.is_active then
+    return jsonb_build_object('ok', false, 'error', 'الحساب موقوف — كلّم المدرس');
+  end if;
+
+  if v_st.locked_until is not null and v_st.locked_until > now() then
+    return jsonb_build_object('ok', false, 'error', 'جرّبت كتير غلط — استنى ١٠ دقايق وجرّب تاني');
+  end if;
+
+  if v_st.pin_hash is null or crypt(coalesce(p_pin, ''), v_st.pin_hash) <> v_st.pin_hash then
+    update public.students
+       set failed_attempts = failed_attempts + 1,
+           locked_until = case when failed_attempts + 1 >= 5 then now() + interval '10 minutes' else locked_until end
+     where id = v_st.id;
+    return jsonb_build_object('ok', false, 'error', 'الكود أو الرقم السري غلط');
+  end if;
+
+  update public.students set failed_attempts = 0, locked_until = null where id = v_st.id;
+
+  insert into public.student_sessions (user_id, student_id) values (v_uid, v_st.id)
+    on conflict (user_id) do update set student_id = excluded.student_id, created_at = now();
+  delete from public.parent_sessions where user_id = v_uid;
+
+  select name into v_grade from public.grades where id = v_st.grade_id;
+
+  return jsonb_build_object('ok', true, 'kind','student','student_id',v_st.id,
+    'full_name',v_st.full_name,'code',v_st.code,'grade_id',v_st.grade_id,'grade_name',v_grade,
+    'student_kind',v_st.kind,'expires_at',v_st.expires_at,
+    'status',public.student_status(v_st.is_active, v_st.kind, v_st.expires_at));
+end;
+$$;
+
+-- دخول ولي الأمر: كود ولي الأمر
+create or replace function public.parent_login(p_code text)
+returns jsonb
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_st  public.students;
+  v_grade text;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'الجلسة مش جاهزة — حدّث الصفحة وجرّب تاني');
+  end if;
+
+  select * into v_st from public.students
+   where upper(parent_code) = public.norm_code(p_code) limit 1;
+
+  if v_st.id is null or not v_st.is_active then
+    return jsonb_build_object('ok', false, 'error', 'كود ولي الأمر غلط');
+  end if;
+
+  insert into public.parent_sessions (user_id, student_id) values (v_uid, v_st.id)
+    on conflict (user_id) do update set student_id = excluded.student_id, created_at = now();
+  delete from public.student_sessions where user_id = v_uid;
+
+  select name into v_grade from public.grades where id = v_st.grade_id;
+
+  return jsonb_build_object('ok', true, 'kind','parent','student_id',v_st.id,
+    'full_name',v_st.full_name,'code',v_st.code,'grade_id',v_st.grade_id,'grade_name',v_grade);
+end;
+$$;
+
+-- خروج
+create or replace function public.app_logout()
+returns void
+language sql volatile security definer set search_path = public
+as $$
+  delete from public.student_sessions where user_id = auth.uid();
+  delete from public.parent_sessions  where user_id = auth.uid();
+$$;
+
+-- ---------------------------------------------------------
+-- 7) الامتحان (تصحيح فوري + تسجيل النتيجة)
+-- ---------------------------------------------------------
+create or replace function public.get_quiz_questions(p_quiz_id uuid)
+returns table (id uuid, question_text text, options jsonb, "position" int)
+language sql stable security definer set search_path = public
+as $$
+  select q.id, q.question_text, q.options, q.position
+  from public.questions q
+  join public.quizzes z on z.id = q.quiz_id
+  join public.lessons l on l.id = z.lesson_id
+  join public.units   u on u.id = l.unit_id
+  where q.quiz_id = p_quiz_id
+    and z.is_published and l.is_published
+    and public.can_see_grade(u.grade_id)
+  order by q.position, q.created_at;
+$$;
+
+create or replace function public.submit_quiz(p_quiz_id uuid, p_answers jsonb)
+returns jsonb
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_total   int := 0;
+  v_correct int := 0;
+  v_details jsonb := '[]'::jsonb;
+  v_student uuid;
+  v_lesson  uuid;
+  r         record;
+  v_ans     int;
+begin
+  for r in
+    select id, correct_index
+    from public.questions
+    where quiz_id = p_quiz_id
+    order by position, created_at
+  loop
+    v_total := v_total + 1;
+    v_ans := null;
+    begin
+      v_ans := (p_answers ->> r.id::text)::int;
+    exception when others then
+      v_ans := null;
+    end;
+
+    if v_ans is not null and v_ans = r.correct_index then
+      v_correct := v_correct + 1;
+      v_details := v_details || jsonb_build_object(
+        'question_id', r.id, 'correct_index', r.correct_index, 'is_correct', true);
+    else
+      v_details := v_details || jsonb_build_object(
+        'question_id', r.id, 'correct_index', r.correct_index, 'is_correct', false, 'given', v_ans);
+    end if;
+  end loop;
+
+  -- تسجيل المحاولة لو اللي بيسلّم طالب
+  v_student := (select student_id from public.student_sessions where user_id = auth.uid());
+  if v_student is not null then
+    select lesson_id into v_lesson from public.quizzes where id = p_quiz_id;
+    insert into public.quiz_attempts (student_id, quiz_id, lesson_id, correct, total, answers)
+    values (v_student, p_quiz_id, v_lesson, v_correct, v_total, p_answers);
+  end if;
+
+  return jsonb_build_object('total', v_total, 'correct', v_correct, 'details', v_details);
+end;
+$$;
+
+-- تسجيل فتح الدرس
+create or replace function public.log_lesson_view(p_lesson_id uuid)
+returns void
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_student uuid;
+begin
+  v_student := (select student_id from public.student_sessions where user_id = auth.uid());
+  if v_student is null then
+    return;
+  end if;
+  if not exists (
+    select 1
+    from public.lessons l
+    join public.units u  on u.id = l.unit_id
+    join public.students st on st.id = v_student
+    where l.id = p_lesson_id and l.is_published and u.grade_id = st.grade_id
+  ) then
+    return;
+  end if;
+  insert into public.lesson_views (student_id, lesson_id) values (v_student, p_lesson_id);
+end;
+$$;
+
+-- ---------------------------------------------------------
+-- 8) دوال المدرس
+-- ---------------------------------------------------------
+drop function if exists public.teacher_create_student(text, uuid, text, text);
+
+create or replace function public.teacher_create_student(
+  p_full_name   text,
+  p_grade_id    uuid,
+  p_phone       text default null,
+  p_parent_name text default null,
+  p_kind        text default 'present'
+)
+returns jsonb
+language plpgsql volatile security definer set search_path = public, extensions
+as $$
+declare
+  v_code  text;
+  v_pcode text;
+  v_pin   text;
+  v_id    uuid;
+  i       int := 0;
+begin
+  if not public.is_teacher() then
+    raise exception 'غير مسموح';
+  end if;
+  if coalesce(trim(p_full_name), '') = '' then
+    raise exception 'اكتب اسم الطالب';
+  end if;
+
+  loop
+    i := i + 1;
+    v_code := public.gen_code(6);
+    exit when not exists (select 1 from public.students where upper(code) = v_code);
+    if i > 40 then raise exception 'تعذّر توليد كود'; end if;
+  end loop;
+
+  i := 0;
+  loop
+    i := i + 1;
+    v_pcode := public.gen_code(8);
+    exit when not exists (select 1 from public.students where upper(parent_code) = v_pcode);
+    if i > 40 then raise exception 'تعذّر توليد كود ولي الأمر'; end if;
+  end loop;
+
+  v_pin := lpad((floor(random() * 10000))::int::text, 4, '0');
+
+  insert into public.students (full_name, grade_id, code, pin_hash, parent_code, parent_name, phone, kind, expires_at)
+  values (trim(p_full_name), p_grade_id, v_code, crypt(v_pin, gen_salt('bf')), v_pcode, p_parent_name, p_phone,
+          case when p_kind = 'paid' then 'paid' else 'present' end,
+          case when p_kind = 'paid' then now() + interval '30 days' else null end)
+  returning id into v_id;
+
+  return jsonb_build_object('student_id', v_id, 'code', v_code, 'parent_code', v_pcode, 'pin', v_pin);
+end;
+$$;
+
+create or replace function public.teacher_reset_pin(p_student_id uuid)
+returns jsonb
+language plpgsql volatile security definer set search_path = public, extensions
+as $$
+declare
+  v_pin text;
+begin
+  if not public.is_teacher() then
+    raise exception 'غير مسموح';
+  end if;
+  v_pin := lpad((floor(random() * 10000))::int::text, 4, '0');
+  update public.students
+     set pin_hash = crypt(v_pin, gen_salt('bf')), failed_attempts = 0, locked_until = null
+   where id = p_student_id;
+  return jsonb_build_object('pin', v_pin);
+end;
+$$;
+
+-- حذف حساب مرتبط بطالب (لو الطالب غيّر جهاز أو الأهل عايزين يقفلوا الجلسة)
+create or replace function public.teacher_clear_sessions(p_student_id uuid)
+returns void
+language plpgsql volatile security definer set search_path = public
+as $$
+begin
+  if not public.is_teacher() then
+    raise exception 'غير مسموح';
+  end if;
+  delete from public.student_sessions where student_id = p_student_id;
+  delete from public.parent_sessions  where student_id = p_student_id;
+end;
+$$;
+
+-- ---------------------------------------------------------
+-- 9) الاشتراكات (دفع يدوي — فودافون كاش / إنستاباي)
+-- ---------------------------------------------------------
+
+-- تقديم طلب اشتراك: متاح للزائر الجديد وللطالب المسجّل (تجديد)
+create or replace function public.submit_request(
+  p_full_name  text,
+  p_grade_id   uuid,
+  p_phone      text,
+  p_method     text default 'vodafone',
+  p_reference  text default null,
+  p_proof_path text default null
+)
+returns jsonb
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_uid     uuid := auth.uid();
+  v_student uuid;
+  v_pending int;
+  v_id      uuid;
+begin
+  if coalesce(trim(p_full_name), '') = '' then
+    return jsonb_build_object('ok', false, 'error', 'اكتب الاسم');
+  end if;
+
+  v_student := (select student_id from public.student_sessions where user_id = v_uid);
+
+  select count(*) into v_pending
+  from public.subscription_requests r
+  where r.status = 'pending'
+    and r.created_at > now() - interval '1 day'
+    and (
+      (v_student is not null and r.student_id = v_student)
+      or (v_student is null and coalesce(p_phone,'') <> '' and public.norm_code(r.phone) = public.norm_code(p_phone))
+    );
+  if v_pending >= 3 then
+    return jsonb_build_object('ok', false, 'error', 'عندك طلبات كتير مستنية — استنى رد المدرس');
+  end if;
+
+  insert into public.subscription_requests (student_id, full_name, grade_id, phone, method, reference, proof_path)
+  values (v_student, trim(p_full_name), p_grade_id, p_phone, coalesce(p_method,'vodafone'), p_reference, p_proof_path)
+  returning id into v_id;
+
+  return jsonb_build_object('ok', true, 'request_id', v_id);
+end;
+$$;
+
+-- طلباتي (للطالب أو ولي أمره)
+create or replace function public.my_requests()
+returns setof public.subscription_requests
+language sql stable security definer set search_path = public
+as $$
+  select * from public.subscription_requests
+  where student_id = public.my_student_id()
+  order by created_at desc;
+$$;
+
+-- تفعيل / تعديل اشتراك طالب
+create or replace function public.teacher_set_subscription(p_student_id uuid, p_kind text, p_days int)
+returns jsonb
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_st public.students;
+begin
+  if not public.is_teacher() then raise exception 'غير مسموح'; end if;
+
+  if p_kind = 'present' then
+    update public.students
+       set kind = 'present', expires_at = null, is_active = true
+     where id = p_student_id
+     returning * into v_st;
+  else
+    update public.students
+       set kind = 'paid',
+           expires_at = greatest(coalesce(expires_at, now()), now()) + (greatest(coalesce(p_days, 30), 1) || ' days')::interval,
+           is_active = true
+     where id = p_student_id
+     returning * into v_st;
+  end if;
+
+  if v_st.id is null then raise exception 'الطالب مش موجود'; end if;
+
+  return jsonb_build_object('ok', true, 'student_id', v_st.id, 'kind', v_st.kind, 'expires_at', v_st.expires_at,
+    'status', public.student_status(v_st.is_active, v_st.kind, v_st.expires_at));
+end;
+$$;
+
+-- الموافقة على طلب: تمديد لو الطالب موجود، أو إنشاء حساب جديد بكود
+create or replace function public.teacher_approve_request(p_request_id uuid, p_days int default 30)
+returns jsonb
+language plpgsql volatile security definer set search_path = public, extensions
+as $$
+declare
+  v_req   public.subscription_requests;
+  v_st    public.students;
+  v_code  text;
+  v_pcode text;
+  v_pin   text;
+  v_id    uuid;
+  i       int := 0;
+begin
+  if not public.is_teacher() then raise exception 'غير مسموح'; end if;
+
+  select * into v_req from public.subscription_requests where id = p_request_id;
+  if v_req.id is null then raise exception 'الطلب مش موجود'; end if;
+
+  if v_req.student_id is not null then
+    update public.students
+       set kind = 'paid',
+           expires_at = greatest(coalesce(expires_at, now()), now()) + (greatest(coalesce(p_days, 30), 1) || ' days')::interval,
+           is_active = true
+     where id = v_req.student_id
+     returning * into v_st;
+
+    update public.subscription_requests set status = 'approved', reviewed_at = now() where id = p_request_id;
+
+    return jsonb_build_object('ok', true, 'existing', true, 'student_id', v_st.id,
+      'code', v_st.code, 'expires_at', v_st.expires_at);
+  end if;
+
+  loop
+    i := i + 1;
+    v_code := public.gen_code(6);
+    exit when not exists (select 1 from public.students where upper(code) = v_code);
+    if i > 40 then raise exception 'تعذّر توليد كود'; end if;
+  end loop;
+
+  i := 0;
+  loop
+    i := i + 1;
+    v_pcode := public.gen_code(8);
+    exit when not exists (select 1 from public.students where upper(parent_code) = v_pcode);
+    if i > 40 then raise exception 'تعذّر توليد كود ولي الأمر'; end if;
+  end loop;
+
+  v_pin := lpad((floor(random() * 10000))::int::text, 4, '0');
+
+  insert into public.students (full_name, grade_id, code, pin_hash, parent_code, parent_name, phone, kind, expires_at)
+  values (v_req.full_name, v_req.grade_id, v_code, crypt(v_pin, gen_salt('bf')), v_pcode, null, v_req.phone, 'paid',
+          now() + (greatest(coalesce(p_days, 30), 1) || ' days')::interval)
+  returning id into v_id;
+
+  update public.subscription_requests set status = 'approved', reviewed_at = now(), student_id = v_id where id = p_request_id;
+
+  return jsonb_build_object('ok', true, 'existing', false, 'student_id', v_id, 'code', v_code,
+    'pin', v_pin, 'parent_code', v_pcode,
+    'expires_at', (select expires_at from public.students where id = v_id));
+end;
+$$;
+
+create or replace function public.teacher_reject_request(p_request_id uuid, p_note text default null)
+returns void
+language plpgsql volatile security definer set search_path = public
+as $$
+begin
+  if not public.is_teacher() then raise exception 'غير مسموح'; end if;
+  update public.subscription_requests
+     set status = 'rejected', reviewed_at = now(), note = p_note
+   where id = p_request_id;
+end;
+$$;
+
+-- ---------------------------------------------------------
+-- 10) الصلاحيات على الجداول (GRANTs)
+--     من غير البلوك ده كل حاجة بترجع 42501 permission denied —
+--     RLS لوحده مش كفاية، لازم الصلاحية الأول وبعدين RLS بيحدد الصفوف.
+-- ---------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+-- الزائر قبل تسجيل الدخول: المحتوى التعريفي بس (المراحل والصفوف والإعدادات)
+grant select on public.site_settings, public.stages, public.grades to anon;
+
+-- المسجّل (طالب / ولي أمر / مدرس): القراءة، والكتابة RLS بتمنعها لغير المدرس
+grant select on all tables in schema public to authenticated;
+grant insert, update, delete on all tables in schema public to authenticated;
+
+grant usage, select on all sequences in schema public to anon, authenticated;
+
+-- ---------------------------------------------------------
+-- 10-ب) صلاحيات تنفيذ الدوال
+-- ---------------------------------------------------------
+grant execute on function public.get_quiz_questions(uuid)          to anon, authenticated;
+grant execute on function public.submit_quiz(uuid, jsonb)          to anon, authenticated;
+grant execute on function public.log_lesson_view(uuid)             to authenticated;
+grant execute on function public.whoami()                          to authenticated;
+grant execute on function public.student_login(text, text)         to authenticated;
+grant execute on function public.parent_login(text)                to authenticated;
+grant execute on function public.app_logout()                      to authenticated;
+grant execute on function public.teacher_create_student(text, uuid, text, text, text) to authenticated;
+grant execute on function public.teacher_reset_pin(uuid)           to authenticated;
+grant execute on function public.teacher_clear_sessions(uuid)      to authenticated;
+grant execute on function public.is_teacher()                      to anon, authenticated;
+grant execute on function public.can_see_grade(uuid)               to anon, authenticated;
+grant execute on function public.can_read_file(text)               to authenticated;
+grant execute on function public.my_student_id()                   to authenticated;
+grant execute on function public.submit_request(text, uuid, text, text, text, text) to anon, authenticated;
+grant execute on function public.my_requests()                     to authenticated;
+grant execute on function public.teacher_set_subscription(uuid, text, int) to authenticated;
+grant execute on function public.teacher_approve_request(uuid, int) to authenticated;
+grant execute on function public.teacher_reject_request(uuid, text) to authenticated;
+grant execute on function public.student_status(boolean, text, timestamptz) to anon, authenticated;
+grant execute on function public.student_is_active(boolean, text, timestamptz) to anon, authenticated;
+
+-- ---------------------------------------------------------
+-- 11) التخزين
+--    media        = خاص (ملفات الدروس والفيديوهات) → روابط موقّعة
+--    public-assets = عام (صورة المدرس بس)
+-- ---------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('media', 'media', false, 52428800,
+        array['application/pdf','video/mp4','video/webm','video/quicktime','image/jpeg','image/png','image/webp'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = 52428800,
+      allowed_mime_types = array['application/pdf','video/mp4','video/webm','video/quicktime','image/jpeg','image/png','image/webp'];
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('public-assets', 'public-assets', true, 5242880,
+        array['image/jpeg','image/png','image/webp'])
+on conflict (id) do update
+  set public = true,
+      file_size_limit = 5242880;
+
+drop policy if exists "media read"   on storage.objects;
+drop policy if exists "media insert" on storage.objects;
+drop policy if exists "media update" on storage.objects;
+drop policy if exists "media delete" on storage.objects;
+drop policy if exists "assets read"  on storage.objects;
+drop policy if exists "assets write" on storage.objects;
+
+create policy "media read" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and public.can_read_file(name));
+create policy "media insert" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and public.is_teacher());
+create policy "media update" on storage.objects for update to authenticated
+  using (bucket_id = 'media' and public.is_teacher());
+create policy "media delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and public.is_teacher());
+
+drop policy if exists "media request upload" on storage.objects;
+create policy "media request upload" on storage.objects for insert to anon, authenticated
+  with check (bucket_id = 'media' and name like 'requests/%');
+
+create policy "assets read" on storage.objects for select to anon, authenticated
+  using (bucket_id = 'public-assets');
+create policy "assets write" on storage.objects for all to authenticated
+  using (bucket_id = 'public-assets' and public.is_teacher())
+  with check (bucket_id = 'public-assets' and public.is_teacher());
+
+-- =========================================================
+-- خلاصة:
+--  • الزائر: الصفحة الرئيسية بس (اسم المدرس والمراحل).
+--  • الطالب: محتوى صفه بس، والملفات بروابط موقّعة قصيرة الأجل.
+--  • ولي الأمر: تقرير ابنه بس.
+--  • المدرس: كل حاجة + لوحة التحكم + متابعة الطلبة.
+--  • الطالب لا يقدر يشوف الإجابات الصح قبل التسليم.
+-- =========================================================

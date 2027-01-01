@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>لوحة التحكم — منصة التميز في العلوم</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f766e'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%23ffffff' stroke-width='4'/%3E%3C/svg%3E">
+<script>
+/* تطبيق المظهر المحفوظ قبل ما الصفحة ترسم — منعًا لأي وميض */
+(function(){try{
+  var t = JSON.parse(localStorage.getItem("edu_theme") || "{}");
+  var d = document.documentElement;
+  if (t.color) d.setAttribute("data-theme", t.color);
+  if (t.mode) d.setAttribute("data-mode", t.mode);
+  if (t.mode === "dark") {
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute("content", "#0b1220");
+  }
+  if (t.bgA != null) d.style.setProperty("--bg-alpha", String(t.bgA));
+  var bgU = (t.mode === "dark") ? (t.bgDark || "") : (t.bg || "");
+  if (bgU) d.style.setProperty("--bg-image", 'url("' + bgU + '")');
+}catch(e){}})();
+</script>
+<link rel="stylesheet" href="assets/fonts/cairo.css">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="demo-bar" id="demoBar" hidden>وضع المعاينة — التعديلات محفوظة على جهازك بس</div>
+<div class="app">
+  <header class="topbar" id="topbar"></header>
+  <main id="view"><div class="loading"><div class="spinner"></div>جاري التحميل…</div></main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="assets/config.js"></script>
+<script src="assets/core.js"></script>
+<script src="assets/admin.js"></script>
+</body>
+</html>
