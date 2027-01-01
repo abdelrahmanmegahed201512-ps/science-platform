@@ -26,9 +26,11 @@
       : '<div class="logo">' + icon("flask", 19) + "</div>";
     html += '<div class="titles"><div class="t1">' + esc(title || "") + "</div>" +
       (sub ? '<div class="t2">' + esc(sub) + "</div>" : "") + "</div><div class=\"spacer\"></div>";
+    if (window.EDU_NOTIFY) html += window.EDU_NOTIFY.bellHtml();
     html += '<a class="icon-btn" href="index.html" title="عرض الموقع">' + icon("globe", 18) + "</a>";
     if (E.LIVE) html += '<button class="icon-btn" id="logoutBtn" title="خروج">' + icon("logout", 18) + "</button>";
     topbar.innerHTML = html;
+    if (window.EDU_NOTIFY) window.EDU_NOTIFY.bind({ teacher: true, me: "teacher" });
     if (backHash) document.getElementById("backBtn").onclick = function () { location.hash = backHash; };
     if (E.LIVE) {
       document.getElementById("logoutBtn").onclick = function () {

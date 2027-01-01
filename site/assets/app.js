@@ -25,12 +25,14 @@
         '<div class="t2">' + esc(settings ? settings.headline : "") + "</div></div></div>";
     }
     html += '<div class="spacer"></div>';
+    html += (window.EDU_NOTIFY ? window.EDU_NOTIFY.bellHtml() : "");
     html += right || "";
     topbar.innerHTML = html;
     var b = document.getElementById("tbBack");
     if (b) b.onclick = function () { location.hash = backHash; };
     var lo = document.getElementById("tbLogout");
     if (lo) lo.onclick = doLogout;
+    if (window.EDU_NOTIFY) window.EDU_NOTIFY.bind({ teacher: ME.kind === "teacher", me: ME.kind + ":" + (ME.student_id || "") });
   }
 
   function doLogout() {

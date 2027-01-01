@@ -118,6 +118,7 @@
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5a1 1 0 0 0-1 1v8.5A1.5 1.5 0 0 0 5.5 15"/>',
     chat: '<path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3v-4.4A7.5 7.5 0 0 1 9.5 4h4A7.5 7.5 0 0 1 21 11.5z"/>',
+    bell: '<path d="M18 8.6a6 6 0 0 0-12 0c0 6.1-2.4 7.6-2.4 7.6h16.8S18 14.7 18 8.6z"/><path d="M10.2 20.4a2 2 0 0 0 3.6 0"/>',
     send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>'
   };
   function icon(name, size, cls) {
@@ -385,7 +386,7 @@
       ],
       students: [
         { id: "sd1", full_name: "أحمد محمود", grade_id: "gr4", code: "K7M2QX", pin: "1234", parent_code: "P4H7K9XQ", parent_name: "محمود سيد", phone: "01012345678", kind: "present", expires_at: null, is_active: true, created_at: t },
-        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", kind: "paid", expires_at: nowISO(12 * 24), is_active: true, created_at: t },
+        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", kind: "paid", expires_at: nowISO(5 * 24), is_active: true, created_at: t },
         { id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", code: "R6B4YC", pin: "1234", parent_code: "M8Q3RT5N", parent_name: "إبراهيم فتحي", phone: "01234567890", kind: "paid", expires_at: nowISO(-3 * 24), is_active: true, created_at: t },
         { id: "sd4", full_name: "سلمى عادل", grade_id: "gr1", code: "A9F3JK", pin: "1234", parent_code: "W7X2CJ6B", parent_name: "عادل رشدي", phone: null, kind: "present", expires_at: null, is_active: true, created_at: t }
       ],
@@ -415,7 +416,13 @@
       requests: [
         { id: "rq1", student_id: null, full_name: "كريم مصطفى", grade_id: "gr4", phone: "01098765432", method: "vodafone", reference: "01098765432", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-7) },
         { id: "rq2", student_id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", phone: "01234567890", method: "instapay", reference: "youssef@instapay", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-20) }
-      ]
+      ],
+      ai_usage: [
+        { id: "au1", student_id: "sd1", actor: "student", kind: "ask", day: new Date().toISOString().slice(0, 10), created_at: nowISO(-2) },
+        { id: "au2", student_id: "sd2", actor: "student", kind: "ask", day: new Date().toISOString().slice(0, 10), created_at: nowISO(-4) },
+        { id: "au3", student_id: "sd3", actor: "student", kind: "ask", day: new Date().toISOString().slice(0, 10), created_at: nowISO(-6) }
+      ],
+      notifications: []
     };
   }
 
@@ -424,7 +431,7 @@
     try { raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null"); } catch (e) { raw = null; }
     if (!raw || !raw.stages) { raw = demoSeed(); }
     demo.db = raw;
-    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages"].forEach(function (t) {
+    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages", "ai_usage", "notifications"].forEach(function (t) {
       if (!Array.isArray(demo.db[t])) demo.db[t] = [];
     });
     if (!demo.db.settings) demo.db.settings = demoSeed().settings;
@@ -608,8 +615,8 @@
   }
 
   var DEMO_USAGE = {
-    total: 23, student_limit: 15, global_limit: 800,
-    students: [{ full_name: "أحمد محمد", n: 9 }, { full_name: "ملك سيد", n: 6 }, { full_name: "يوسف علي", n: 4 }]
+    total: 3, student_limit: 15, global_limit: 800,
+    students: [{ full_name: "أحمد محمود", n: 1 }, { full_name: "مريم حسن", n: 1 }, { full_name: "يوسف إبراهيم", n: 1 }]
   };
 
   /* ---------------- المساعد الذكي (النداء) ---------------- */
@@ -759,6 +766,146 @@
         String(a.grade_name).localeCompare(String(b.grade_name), "ar");
     });
     return out;
+  }
+
+  /* ---------------- الإشعارات (نسخة المعاينة) ----------------
+     في النسخة الحقيقية الإشعارات بتتولد في قاعدة البيانات بمشغّلات.
+     هنا بنحاكي نفس القواعد من نفس بيانات المعاينة: نفس الحدث =
+     نفس المعرّف، فمفيش تكرار، والحالة (مقروء/غير مقروء) بتتحفظ. */
+  function demoNotifOwner(asTeacher) {
+    if (asTeacher) return "teacher";
+    var who = demoWho();
+    if (who.kind !== "student" && who.kind !== "parent") return null;
+    return who.student_id;
+  }
+  function demoDate(iso) {
+    var d = new Date(iso);
+    if (!d || isNaN(d)) return "";
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + d.getFullYear();
+  }
+  function demoNotifSync() {
+    demoLoadQuiet();
+    if (!Array.isArray(demo.db.notifications)) demo.db.notifications = [];
+    var old = {};
+    demo.db.notifications.forEach(function (n) { old[n.id] = n; });
+
+    var st = demo.db.settings || {};
+    var expiryDays = Number(st.notify_expiry_days) > 0 ? Number(st.notify_expiry_days) : 5;
+    var wantAI = st.notify_ai_questions !== false;
+    var out = [];
+
+    function add(owner, audience, kind, ref, title, body, link, at) {
+      var id = kind + ":" + ref + ":" + owner;
+      var prev = old[id];
+      out.push({
+        id: id, audience: audience, owner: owner, kind: kind,
+        title: title, body: body || null, link: link || null,
+        created_at: (prev && prev.created_at) || at || new Date().toISOString(),
+        read_at: prev ? (prev.read_at || null) : null
+      });
+    }
+    function studentsOf(gradeId) {
+      return demo.db.students.filter(function (s) { return s.grade_id === gradeId; });
+    }
+
+    demo.db.lessons.forEach(function (l) {
+      if (l.is_published === false) return;
+      var u = demo.db.units.filter(function (x) { return x.id === l.unit_id; })[0];
+      if (!u || u.is_published === false) return;
+      studentsOf(u.grade_id).forEach(function (s) {
+        add(s.id, "student", "lesson", l.id, "درس جديد في صفك",
+          l.title + (u.title ? " — " + u.title : ""), "#/lesson/" + l.id, l.created_at);
+      });
+      demo.db.quizzes.forEach(function (q) {
+        if (q.lesson_id !== l.id || q.is_published === false) return;
+        studentsOf(u.grade_id).forEach(function (s) {
+          add(s.id, "student", "quiz", q.id, "امتحان جديد في صفك",
+            q.title + " — " + l.title, "#/lesson/" + l.id + "/quiz", q.created_at);
+        });
+      });
+    });
+
+    demo.db.messages.forEach(function (m) {
+      if (m.deleted_at) return;
+      var g = demo.db.grades.filter(function (x) { return x.id === m.grade_id; })[0] || {};
+      if (m.author_kind === "teacher") {
+        studentsOf(m.grade_id).forEach(function (s) {
+          add(s.id, "student", "chat", m.id, "رد جديد من المدرس",
+            String(m.body || "").slice(0, 140), "#/room", m.created_at);
+        });
+      } else {
+        add("teacher", "teacher", "room", m.id, "رسالة جديدة في غرفة " + (g.name || "الصف"),
+          (m.author_name || "طالب") + ": " + String(m.body || "").slice(0, 120),
+          "#/chat/" + m.grade_id, m.created_at);
+      }
+    });
+
+    demo.db.requests.forEach(function (r) {
+      if (r.status !== "pending") return;
+      var g = demo.db.grades.filter(function (x) { return x.id === r.grade_id; })[0] || {};
+      add("teacher", "teacher", "request", r.id, "طلب اشتراك محتاج تفعيل",
+        (r.full_name || "طالب") + (g.name ? " — " + g.name : "") + (r.phone ? " — " + r.phone : ""),
+        "#/students", r.created_at);
+    });
+
+    if (wantAI) {
+      demo.db.ai_usage.forEach(function (u) {
+        if (u.actor !== "student" || !u.student_id) return;
+        var s = demo.db.students.filter(function (x) { return x.id === u.student_id; })[0];
+        if (!s) return;
+        var g = demo.db.grades.filter(function (x) { return x.id === s.grade_id; })[0];
+        add("teacher", "teacher", "question", u.student_id + ":" + (u.day || ""),
+          "سؤال جديد من " + s.full_name,
+          "سأل المساعد الذكي" + (g && g.name ? " — " + g.name : ""),
+          "#/assistant", u.created_at);
+      });
+    }
+
+    demo.db.students.forEach(function (s) {
+      if (s.kind !== "paid" || !s.expires_at) return;
+      var ms = new Date(s.expires_at).getTime() - Date.now();
+      if (!(ms > 0)) return;
+      var days = Math.ceil(ms / 864e5);
+      if (days > expiryDays) return;
+      add(s.id, "student", "expiry", s.id + ":" + String(s.expires_at).slice(0, 10), "اشتراكك قرب يخلص",
+        "باقي " + days + " يوم — جدد قبل " + demoDate(s.expires_at), "#/subscribe", new Date().toISOString());
+    });
+
+    out.sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); });
+
+    var sig = function (list) { return list.map(function (n) { return n.id + "|" + (n.read_at || ""); }).join(","); };
+    var changed = sig(out) !== sig(demo.db.notifications);
+    demo.db.notifications = out;
+    if (changed) demoSave();
+    return out;
+  }
+  function demoNotifList(limit, asTeacher) {
+    var owner = demoNotifOwner(asTeacher);
+    if (!owner) return [];
+    return demoNotifSync().filter(function (n) { return n.owner === owner; })
+      .slice(0, Math.max(1, Math.min(Number(limit) || 40, 100)));
+  }
+  function demoNotifUnread(asTeacher) {
+    var owner = demoNotifOwner(asTeacher);
+    if (!owner) return 0;
+    return demoNotifSync().filter(function (n) { return n.owner === owner && !n.read_at; }).length;
+  }
+  function demoNotifMarkRead(id, asTeacher) {
+    var owner = demoNotifOwner(asTeacher);
+    demoNotifSync().forEach(function (n) {
+      if (n.id === id && n.owner === owner && !n.read_at) n.read_at = new Date().toISOString();
+    });
+    demoSave();
+    return Promise.resolve(demoNotifUnread(asTeacher));
+  }
+  function demoNotifMarkAll(asTeacher) {
+    var owner = demoNotifOwner(asTeacher);
+    demoNotifSync().forEach(function (n) {
+      if (n.owner === owner && !n.read_at) n.read_at = new Date().toISOString();
+    });
+    demoSave();
+    return Promise.resolve(0);
   }
 
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
@@ -1193,6 +1340,87 @@
       function onStorage(e) { if (!e || e.key === DEMO_KEY) cb(); }
       window.addEventListener("storage", onStorage);
       return function () { window.removeEventListener("storage", onStorage); };
+    },
+
+    /* --- الإشعارات ---
+       التوليد كله في قاعدة البيانات؛ هنا قراءة وتعديل بس.
+       asTeacher بيتستخدم في نسخة المعاينة، وفي النسخة الحقيقية
+       RLS هو اللي بيحدد إشعارات مين. */
+    notifList: function (limit, asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve([]);
+        return rpc("notifications_list", { p_limit: limit || 40 });
+      }
+      return Promise.resolve(demoNotifList(limit, asTeacher));
+    },
+    notifUnread: function (asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve(0);
+        return rpc("notifications_unread").then(function (n) { return Number(n) || 0; });
+      }
+      return Promise.resolve(demoNotifUnread(asTeacher));
+    },
+    notifRefresh: function (asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve(0);
+        return rpc("notifications_refresh").then(function (n) { return Number(n) || 0; });
+      }
+      demoNotifSync();
+      return Promise.resolve(demoNotifUnread(asTeacher));
+    },
+    notifMarkRead: function (id, asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve();
+        return rpc("notifications_mark_read", { p_id: id }).then(function (n) { return Number(n) || 0; });
+      }
+      return demoNotifMarkRead(id, asTeacher);
+    },
+    notifMarkAll: function (asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve();
+        return rpc("notifications_mark_all_read");
+      }
+      return demoNotifMarkAll(asTeacher);
+    },
+
+    /* --- إشعارات الموبايل (Web Push) ---
+       الاشتراك بيتسجل للجهاز الحالي، والدفع نفسه بيتم من دالة الحافة push. */
+    pushKey: function () {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve(null);
+        return rpc("push_public_key").catch(function () { return null; });
+      }
+      return Promise.resolve(null);
+    },
+    pushSubscribe: function (sub) {
+      if (!LIVE || DEMO_ONLY) return Promise.reject(new Error("إشعارات الموبايل بتشتغل بعد ربط Supabase"));
+      if (!sub || !sub.endpoint || !sub.keys) return Promise.reject(new Error("بيانات الاشتراك ناقصة"));
+      return rpc("push_subscribe", {
+        p_endpoint: sub.endpoint,
+        p_p256dh: sub.keys.p256dh,
+        p_auth: sub.keys.auth,
+        p_ua: navigator.userAgent || null
+      });
+    },
+    pushUnsubscribe: function (endpoint) {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve();
+      return rpc("push_unsubscribe", { p_endpoint: endpoint });
+    },
+    pushCount: function () {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve(0);
+      if (!session || !session.access_token) return Promise.resolve(0);
+      return rpc("push_my_count").then(function (n) { return Number(n) || 0; }).catch(function () { return 0; });
+    },
+    /* نداء دالة الحافة push (مفاتيح / حالة / إشعار تجريبي) */
+    pushEdge: function (action, payload) {
+      if (!LIVE || DEMO_ONLY) return Promise.reject(new Error("إشعارات الموبايل بتشتغل بعد ربط Supabase"));
+      return ensureToken().then(function (token) {
+        return fetchJSON(BASE + "/functions/v1/push", {
+          method: "POST",
+          headers: { apikey: ANON, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(Object.assign({ action: action }, payload || {}))
+        }, 60000);
+      });
     },
 
     /* --- التخزين --- */
