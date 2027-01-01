@@ -644,6 +644,7 @@
   function saveTheme(patch) {
     settings = Object.assign({}, settings, patch);
     if (E.applyTheme) E.applyTheme(settings);
+    if (E.applyBackground) E.applyBackground(settings);
     return API.saveSettings(patch).then(function () {
       toast("تم الحفظ — التغيير ظاهر على كل الصفحات");
       screenThemes();
@@ -731,6 +732,10 @@
         '<p class="small muted" style="margin-bottom:12px">لو مرفعتش صورة، المنصة بتستخدم نمط علمي هادي بلون المنصة تلقائيًا.</p>' +
         '<div class="up-box" style="margin-bottom:12px"><input type="file" id="bgFile" accept="image/*">' +
         '<label for="bgFile"><span class="ic">' + icon("image", 22) + "</span>رفع صورة خلفية</label></div>" +
+        '<div class="up-box" style="margin-bottom:12px"><input type="file" id="bgFileDark" accept="image/*">' +
+        '<label for="bgFileDark"><span class="ic">' + icon("moon", 22) + "</span>رفع خلفية الوضع الليلي</label></div>" +
+        '<div class="hint" style="margin:-4px 0 12px">اختياري. لو مرفعتش صورة للوضع الليلي، المنصة بتستخدم النمط الافتراضي الغامق — مش صورة الوضع الفاتح.</div>' +
+        (s.bg_path_dark ? '<button class="btn btn-ghost btn-block" id="bgDarkClear" style="margin-bottom:12px">حذف خلفية الوضع الليلي</button>' : "") +
         '<div class="field"><label>وضوح الخلفية — <b id="bgVal">' + (s.bg_opacity != null ? s.bg_opacity : 45) + "%</b></label>" +
         '<input type="range" id="bgRange" min="0" max="100" step="5" value="' + (s.bg_opacity != null ? s.bg_opacity : 45) + '"></div>' +
         (s.bg_path ? '<button class="btn btn-ghost btn-block" id="bgClear" style="margin-top:6px">حذف الصورة والرجوع للنمط الافتراضي</button>' : "") +
@@ -785,6 +790,30 @@
           settings = Object.assign({}, settings, { watermark_opacity: v });
           API.saveSettings({ watermark_opacity: v }).then(function () { toast("تم حفظ وضوح العلامة"); })
             .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
+      var bgFileDark = document.getElementById("bgFileDark");
+      if (bgFileDark) {
+        bgFileDark.onchange = function () {
+          var f = this.files && this.files[0];
+          if (!f) return;
+          toast("جاري رفع خلفية الوضع الليلي…");
+          API.upload(f, "backgrounds", "public-assets").then(function (path) {
+            return API.saveSettings({ bg_path_dark: path });
+          }).then(function () {
+            toast("تم — خلفية الوضع الليلي اتغيّرت");
+            settings = Object.assign({}, settings, { bg_path_dark: null });
+            screenSettings();
+          }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      }
+      var bgDarkClear = document.getElementById("bgDarkClear");
+      if (bgDarkClear) {
+        bgDarkClear.onclick = function () {
+          API.saveSettings({ bg_path_dark: null }).then(function () {
+            toast("رجعنا للنمط الغامق الافتراضي");
+            screenSettings();
+          }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
         };
       }
       var bgFile = document.getElementById("bgFile");
@@ -1130,14 +1159,14 @@
           html += '<div class="empty"><span class="e-ico">' + icon("eye", 26) + "</span>لسه مفتحش أي درس.</div>";
         }
         E.groupViews(views).slice(0, 6).forEach(function (g) {
-          html += '<div class="file-row"><div class="ico" style="background:#e6f6f2;color:#0f766e">' + icon("book", 16) + "</div>" +
+          html += '<div class="file-row"><div class="ico" style="background:var(--brand-soft);color:var(--brand-ink)">' + icon("book", 16) + "</div>" +
             '<div class="body"><b>' + esc(titles[g.lesson_id] || "درس") + "</b><span>آخر مرة " + esc(timeAgo(g.last)) +
             (g.count > 1 ? " · فتحه " + g.count + " مرات" : "") + "</span></div></div>";
         });
         attempts.slice(0, 6).forEach(function (a) {
           var pct = a.total ? Math.round(a.correct / a.total * 100) : 0;
           var col = pct >= 75 ? "var(--ok)" : pct >= 50 ? "var(--accent)" : "var(--danger)";
-          html += '<div class="file-row"><div class="ico" style="background:#f1f5f9;color:' + col + ';font-size:12px;font-weight:800">' + pct + "%</div>" +
+          html += '<div class="file-row"><div class="ico" style="background:var(--card-2);color:' + col + ';font-size:12px;font-weight:800">' + pct + "%</div>" +
             '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" + a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div>" +
             waBtn(st.phone, waText(st, a, titles[a.lesson_id], g ? g.name : "")) + "</div>";
         });

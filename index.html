@@ -19,7 +19,8 @@
     if (m) m.setAttribute("content", "#0b1220");
   }
   if (t.bgA != null) d.style.setProperty("--bg-alpha", String(t.bgA));
-  if (t.bg) d.style.setProperty("--bg-image", 'url("' + t.bg + '")');
+  var bgU = (t.mode === "dark") ? (t.bgDark || "") : (t.bg || "");
+  if (bgU) d.style.setProperty("--bg-image", 'url("' + bgU + '")');
 }catch(e){}})();
 </script>
 <link rel="stylesheet" href="assets/fonts/cairo.css">

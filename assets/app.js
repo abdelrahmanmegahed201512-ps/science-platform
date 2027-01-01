@@ -690,7 +690,7 @@
       var grouped = E.groupViews(views);
       if (!grouped.length) html += emptyBox("eye", "لسه مفتحش أي درس.");
       grouped.slice(0, 8).forEach(function (g) {
-        html += '<div class="file-row"><div class="ico" style="background:#e6f6f2;color:#0f766e">' + icon("book", 16) + "</div>" +
+        html += '<div class="file-row"><div class="ico" style="background:var(--brand-soft);color:var(--brand-ink)">' + icon("book", 16) + "</div>" +
           '<div class="body"><b>' + esc(titles[g.lesson_id] || "درس") + "</b><span>آخر مرة " + esc(timeAgo(g.last)) +
           (g.count > 1 ? " · فتحه " + g.count + " مرات" : "") + "</span></div></div>";
       });
@@ -701,7 +701,7 @@
       attempts.slice(0, 8).forEach(function (a) {
         var pct = a.total ? Math.round(a.correct / a.total * 100) : 0;
         var col = pct >= 75 ? "var(--ok)" : pct >= 50 ? "var(--accent)" : "var(--danger)";
-        html += '<div class="file-row"><div class="ico" style="background:#f1f5f9;color:' + col + ';font-size:12px;font-weight:800">' +
+        html += '<div class="file-row"><div class="ico" style="background:var(--card-2);color:' + col + ';font-size:12px;font-weight:800">' +
           pct + "%</div>" +
           '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" +
           a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div></div>";

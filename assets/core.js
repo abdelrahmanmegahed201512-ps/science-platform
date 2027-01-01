@@ -915,12 +915,15 @@
     if (!isFinite(a)) a = 45;
     a = Math.max(0, Math.min(100, a)) / 100;
     d.style.setProperty("--bg-alpha", String(a));
-    var url = s.bg_path ? publicUrl(s.bg_path) : "";
+    var lightUrl = s.bg_path ? publicUrl(s.bg_path) : "";
+    var darkUrl = s.bg_path_dark ? publicUrl(s.bg_path_dark) : "";
+    var isDark = (s.theme_mode === "dark") || d.getAttribute("data-mode") === "dark";
+    var url = isDark ? darkUrl : lightUrl;   /* الوضع الليلي ميفضلش يستخدم صورة الفاتح */
     if (url) d.style.setProperty("--bg-image", 'url("' + url + '")');
     else d.style.removeProperty("--bg-image");
     try {
       var prev = JSON.parse(localStorage.getItem("edu_theme") || "{}");
-      prev.bg = url; prev.bgA = a;
+      prev.bg = lightUrl; prev.bgDark = darkUrl; prev.bgA = a;
       localStorage.setItem("edu_theme", JSON.stringify(prev));
     } catch (e) {}
   }
