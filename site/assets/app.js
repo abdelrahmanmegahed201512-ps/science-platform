@@ -352,6 +352,10 @@
           '<div class="video-wrap">' + videoBlock(l) + '<div class="wm-overlay" aria-hidden="true"></div></div>';
 
         if (l.description) html += '<div class="lesson-body">' + esc(l.description) + "</div>";
+        if (l.memo) {
+          html += '<div class="lesson-body lesson-memo"><div class="lm-h">' + icon("pen", 16) + " مذكرة الدرس</div>" +
+            esc(l.memo).replace(/\n/g, "<br>") + "</div>";
+        }
 
         if (files.length) {
           html += '<div class="section"><div class="section-title"><span class="dot"></span>ملفات الدرس' +

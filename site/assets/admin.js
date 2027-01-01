@@ -185,6 +185,7 @@
         tile("users", "الطلبة", students.length + " حساب · أكواد واشتراكات", "#/students") +
         tile("chat", "المحادثات", chatNew ? "غرف الصفوف · " + chatNew + " رسالة جديدة" : "غرف الصفوف والرد على الطلبة", "#/chats") +
         tile("pen", "المساعد", "امتحانات · مذكرات · شهادات", "#/assistant") +
+        tile("upload", "استيراد كتاب الوزارة", "PDF ← فصول ودروس ← مذكرات وامتحانات", "#/book") +
         tile("gear", "إعدادات الصفحة", "الاسم ورقم الدفع والعلامة المائية", "#/settings") +
         tile("palette", "المظهر", "لون المنصة والوضع الليلي", "#/themes") +
         tile("globe", "الموقع للطلبة", "افتح الصفحة الرئيسية", "index.html") +
@@ -1704,6 +1705,14 @@
     }).catch(function () {});
   }
 
+  /* ---------------- استيراد كتاب الوزارة ---------------- */
+  function screenBook() {
+    setTop("استيراد كتاب", "من PDF لفصول ودروس في المنصة", "#/");
+    view.innerHTML = "";
+    if (window.EDU_BOOK) window.EDU_BOOK.mount(view);
+    else view.innerHTML = '<div class="error-box">ملف book.js مش محمّل.</div>';
+  }
+
   /* ---------------- التوجيه ---------------- */
   function route() {
     var h = location.hash.replace(/^#/, "") || "/";
@@ -1718,6 +1727,7 @@
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);
     if (p[0] === "assistant") return screenAssistant(p[1]);
+    if (p[0] === "book") return screenBook();
     if (p[0] === "chats") return screenChats();
     if (p[0] === "chat") return screenChat(p[1]);
     if (p[0] === "settings") return screenSettings();

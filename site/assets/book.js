@@ -1,0 +1,507 @@
+/* =========================================================
+   استيراد كتاب الوزارة
+   ---------------------------------------------------------
+   EDU_BOOK.mount(view)  ← شاشة الاستيراد كاملة (للمدرس بس)
+
+   الخطوات: رفع PDF ← تحليل (pdf.js + Gemini) ← مراجعة الشجرة
+   ← اعتماد وكتابة في قاعدة البيانات ← مذكرة/امتحان لكل درس.
+
+   مفيش مفتاح في المتصفح: النداء بيروح لدالة الحافة book،
+   وهي اللي بتقرا مفتاح Gemini من الأسرار/ai_config.
+   ========================================================= */
+(function () {
+  "use strict";
+  var E = window.EDU, API = E.API, esc = E.esc, icon = E.icon, toast = E.toast;
+
+  var PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+  var TEXT_MIN = 40;          /* أقل من كده الصفحة تعتبر صورة مسكانر */
+  var TEXT_PER_CALL = 8;      /* صفحات نص في النداء الواحد */
+  var IMG_PER_CALL = 3;       /* صفحات صور في النداء الواحد */
+
+  var S = {
+    step: 1,
+    file: null,
+    title: "",
+    gradeId: "",
+    term: "term1",
+    chapters: [],
+    pages: [],
+    busy: false,
+    msg: "",
+    err: "",
+    result: null,
+    importId: null,
+    memos: {}
+  };
+
+  var TERMS = { term1: "الفصل الدراسي الأول", term2: "الفصل الدراسي الثاني" };
+
+  function sampleTree() {
+    return [
+      { title: "الطبيعة من حولنا", page: 6, page_to: 25, lessons: [
+        { number: "١-١", title: "نبحث عن الكائنات الحية", page: 7 },
+        { number: "١-٢", title: "البيئة والكائنات الحية", page: 13 }
+      ] },
+      { title: "كيف تنمو الحشرات؟", page: 26, page_to: 35, lessons: [
+        { number: "٢-١", title: "مراحل نمو الحشرات", page: 27 }
+      ] },
+      { title: "كيف تنمو النباتات؟", page: 36, page_to: 49, lessons: [
+        { number: "٣-١", title: "مراحل نمو النبات", page: 37 }
+      ] },
+      { title: "خصائص الضوء", page: 50, page_to: 67, lessons: [
+        { number: "٤-١", title: "مصادر الضوء", page: 51 }
+      ] },
+      { title: "خصائص الصوت", page: 68, page_to: 77, lessons: [
+        { number: "٥-١", title: "مصادر الصوت", page: 69 }
+      ] },
+      { title: "قوة الرياح", page: 78, page_to: 83, lessons: [
+        { number: "٦-١", title: "الرياح والقوارب", page: 79 }
+      ] },
+      { title: "قوة المطاط", page: 84, page_to: 91, lessons: [
+        { number: "٧-١", title: "المطاط والقوة", page: 85 }
+      ] },
+      { title: "التربة والماء والحياة في مصر", page: 92, page_to: 105, lessons: [
+        { number: "٨-١", title: "أنواع التربة", page: 93 }
+      ] }
+    ];
+  }
+
+  /* ---------------- أدوات ---------------- */
+  function grades() {
+    if (E.LIVE) return API.listGrades().catch(function () { return []; });
+    return API.listGrades();
+  }
+  function termLabel(t) { return TERMS[t] || TERMS.term1; }
+  function num(v) { var n = parseInt(v, 10); return isFinite(n) ? n : null; }
+
+  function setMsg(m, bad) { S.msg = m || ""; S.err = bad ? m || "" : ""; paintMsg(); }
+  function paintMsg() {
+    var b = document.getElementById("bkMsg");
+    if (!b) return;
+    b.innerHTML = S.msg ? '<div class="bk-note' + (S.err ? " bad" : "") + '">' +
+      (S.busy ? '<span class="spinner sm"></span>' : "") + esc(S.msg) + "</div>" : "";
+  }
+
+  /* ---------------- الشاشة ---------------- */
+  function mount(view) {
+    S.step = 1; S.chapters = []; S.result = null; S.msg = ""; S.err = ""; S.pages = [];
+    view.innerHTML = '<div class="bk-wrap"><div class="bk-head">' +
+      '<div><b>استيراد كتاب الوزارة</b><span>ارفع الكتاب ← نقرا الفصول والدروس ← تراجعها ← تدخلها المنصة</span></div>' +
+      '<span class="bk-pill">للمدرس فقط</span></div>' +
+      '<div id="bkBody"></div><div id="bkMsg"></div></div>';
+    drawStep();
+  }
+
+  function drawStep() {
+    var body = document.getElementById("bkBody");
+    if (!body) return;
+    if (S.step === 1) return drawUpload(body);
+    if (S.step === 3) return drawReview(body);
+    if (S.step === 4) return drawResult(body);
+    drawUpload(body);
+  }
+
+  /* ---------------- ١) الرفع ---------------- */
+  function drawUpload(body) {
+    body.innerHTML = '<div class="bk-card">' +
+      '<div class="field"><label>ملف الكتاب (PDF)</label>' +
+        '<div class="up-box"><input type="file" id="bkFile" accept="application/pdf,.pdf">' +
+        '<label for="bkFile"><span class="ic">' + icon("upload", 22) + "</span>اختار ملف الـPDF</label></div>" +
+        '<div class="hint" id="bkFileName">' + (S.file ? esc(S.file.name) : "أي حجم — الملف بيتقرا في المتصفح على دفعات، مش بيتبعت مرة واحدة.") + "</div>" +
+      "</div>" +
+      '<div class="field-row"><div class="field"><label>الصف</label><select id="bkGrade"><option value="">— اختار —</option></select></div>' +
+      '<div class="field"><label>الفصل الدراسي</label><select id="bkTerm">' +
+        '<option value="term1">الفصل الدراسي الأول</option><option value="term2">الفصل الدراسي الثاني</option>' +
+      "</select></div></div>" +
+      '<button class="btn btn-primary btn-block" id="bkGo">' + icon("upload", 18) + " ابدأ التحليل</button>" +
+      (!E.LIVE ? '<button class="btn btn-ghost btn-block" id="bkDemo" style="margin-top:8px">تجربة ببنية جاهزة (وضع المعاينة)</button>' : "") +
+      '<p class="small muted" style="margin-top:10px;line-height:1.9">المتصفح بيستخرج نص كل صفحة، ولو الصفحة صورة (كتاب مسكانر) بتبعت صورة للذكاء الاصطناعي. ' +
+      "النتيجة بتظهر لك للمراجعة قبل أي كتابة في قاعدة البيانات.</p>" +
+      "</div>";
+
+    grades().then(function (list) {
+      var sel = document.getElementById("bkGrade");
+      if (!sel) return;
+      (list || []).forEach(function (g) {
+        var o = document.createElement("option");
+        o.value = g.id; o.textContent = g.name;
+        if (S.gradeId === g.id) o.selected = true;
+        sel.appendChild(o);
+      });
+    }).catch(function () {});
+
+    var f = document.getElementById("bkFile");
+    if (f) f.onchange = function () {
+      S.file = f.files && f.files[0] ? f.files[0] : null;
+      var n = document.getElementById("bkFileName");
+      if (n) n.textContent = S.file ? S.file.name + " · " + Math.round(S.file.size / 1024 / 1024 * 10) / 10 + " م.ب" : "";
+    };
+    document.getElementById("bkGo").onclick = function () {
+      S.gradeId = document.getElementById("bkGrade").value;
+      S.term = document.getElementById("bkTerm").value;
+      if (!S.gradeId) { toast("اختار الصف الأول"); return; }
+      if (!S.file) { toast("اختار ملف الكتاب"); return; }
+      S.title = S.file.name.replace(/\.pdf$/i, "");
+      analyse();
+    };
+    var dm = document.getElementById("bkDemo");
+    if (dm) dm.onclick = function () {
+      S.gradeId = document.getElementById("bkGrade").value;
+      S.term = document.getElementById("bkTerm").value;
+      if (!S.gradeId) { toast("اختار الصف الأول"); return; }
+      S.title = "العلوم — ابتدائي ٣";
+      S.chapters = sampleTree();
+      S.step = 3;
+      drawStep();
+    };
+  }
+
+  /* ---------------- ٢) التحليل ---------------- */
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise(function (res, rej) {
+      var s = document.createElement("script");
+      s.src = PDFJS + "pdf.min.js";
+      s.onload = function () {
+        if (!window.pdfjsLib) return rej(new Error("مكتبة قراءة الـPDF مش اشتغلت"));
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js";
+        res(window.pdfjsLib);
+      };
+      s.onerror = function () { rej(new Error("مش قادر أحمّل مكتبة قراءة الـPDF — اتأكد من الإنترنت")); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function pageImage(page) {
+    var vp = page.getViewport({ scale: 1.6 });
+    var c = document.createElement("canvas");
+    c.width = vp.width; c.height = vp.height;
+    return page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise.then(function () {
+      return c.toDataURL("image/jpeg", 0.72).split(",")[1];
+    });
+  }
+
+  function analyse() {
+    S.busy = true;
+    setMsg("جاري قراءة الملف…");
+    loadPdfJs().then(function (lib) {
+      return S.file.arrayBuffer().then(function (buf) {
+        return lib.getDocument({ data: buf }).promise;
+      });
+    }).then(function (pdf) {
+      S.pages = [];
+      var chain = Promise.resolve();
+      for (var i = 1; i <= pdf.numPages; i++) {
+        (function (n) {
+          chain = chain.then(function () {
+            return pdf.getPage(n).then(function (page) {
+              return page.getTextContent().then(function (tc) {
+                var text = (tc.items || []).map(function (it) { return it.str; }).join(" ").replace(/\s+/g, " ").trim();
+                if (text.length >= TEXT_MIN) {
+                  S.pages.push({ n: n, text: text });
+                  return null;
+                }
+                return pageImage(page).then(function (b64) {
+                  S.pages.push({ n: n, image: b64 });
+                });
+              });
+            });
+          });
+        })(i);
+        if (i % 5 === 0) setMsg("بنقرا الصفحات… " + i + " من " + pdf.numPages);
+      }
+      return chain.then(function () { return pdf.numPages; });
+    }).then(function (count) {
+      setMsg("بنستخرج الفصول والدروس… (الملف " + count + " صفحة)");
+      return aiStructure();
+    }).then(function (chapters) {
+      S.chapters = chapters;
+      S.busy = false;
+      S.msg = "";
+      if (!chapters.length) throw new Error("الذكاء الاصطناعي مرجّعش أي فصول — جرّب ملف أوضح");
+      S.step = 3;
+      drawStep();
+    }).catch(function (e) {
+      S.busy = false;
+      setMsg("مشكلة: " + ((e && e.message) || "جرّب تاني"), true);
+    });
+  }
+
+  /* بنبعت الصفحات على دفعات، وكل دفعة بترجّع الفصول اللي فيها، وبنلمّهم */
+  function aiStructure() {
+    var chunks = [];
+    var cur = [], curImg = 0;
+    S.pages.forEach(function (p) {
+      if (p.image) {
+        if (cur.length && curImg >= IMG_PER_CALL) { chunks.push(cur); cur = []; curImg = 0; }
+        cur.push(p); curImg++;
+      } else {
+        if (cur.length >= TEXT_PER_CALL) { chunks.push(cur); cur = []; curImg = 0; }
+        cur.push(p);
+      }
+    });
+    if (cur.length) chunks.push(cur);
+
+    var found = [];
+    var chain = Promise.resolve();
+    chunks.forEach(function (chunk, idx) {
+      chain = chain.then(function () {
+        setMsg("بنحلّل الدفعة " + (idx + 1) + " من " + chunks.length + "…");
+        return API.bookAI("structure", {
+          term: S.term,
+          book_title: S.title,
+          grade: document.getElementById("bkGrade") ?
+            document.getElementById("bkGrade").selectedOptions[0].textContent : "",
+          pages: chunk,
+          known: found
+        }).then(function (r) {
+          if (r && r.ok === false) throw new Error(r.error || "التحليل وقف");
+          (r && r.chapters ? r.chapters : []).forEach(function (c) {
+            var ex = found.filter(function (x) {
+              return String(x.title || "").trim() === String(c.title || "").trim();
+            })[0];
+            if (ex) {
+              (c.lessons || []).forEach(function (l) {
+                if (!ex.lessons.some(function (y) { return y.title === l.title; })) ex.lessons.push(l);
+              });
+            } else {
+              found.push(c);
+            }
+          });
+        });
+      });
+    });
+    return chain.then(function () { return attachBodies(found); });
+  }
+
+  /* نص كل درس: من صفحة الدرس لحد صفحة الدرس اللي بعده */
+  function attachBodies(chapters) {
+    function textBetween(from, to) {
+      return S.pages.filter(function (p) { return p.n >= from && p.n < to && p.text; })
+        .map(function (p) { return p.text; }).join("\n").slice(0, 12000);
+    }
+    var flat = [];
+    chapters.forEach(function (c) { (c.lessons || []).forEach(function (l) { flat.push(l); }); });
+    flat.sort(function (a, b) { return (num(a.page) || 0) - (num(b.page) || 0); });
+    flat.forEach(function (l, i) {
+      var from = num(l.page) || 1;
+      var to = i + 1 < flat.length ? (num(flat[i + 1].page) || from + 4) : 10000;
+      if (!l.body) l.body = textBetween(from, to);
+      l.pages = from + (to !== 10000 ? "–" + (to - 1) : "+");
+    });
+    return chapters;
+  }
+
+  /* ---------------- ٣) المراجعة ---------------- */
+  function drawReview(body) {
+    var html = '<div class="bk-card">' +
+      '<div class="bk-review-head"><div><b>' + esc(S.title || "الكتاب") + "</b>" +
+      "<span>" + esc(termLabel(S.term)) + " · " + S.chapters.length + " فصل · " +
+      S.chapters.reduce(function (a, c) { return a + (c.lessons || []).length; }, 0) + " درس</span></div>" +
+      '<span class="bk-pill ok">مراجعة قبل الإدخال</span></div>' +
+      '<p class="small muted" style="margin-bottom:10px">عدّل أي اسم، احذف أو ضيف، وبعد كده اعتمد. مفيش حاجة بتتكتب في المنصة غير لما تدوس «اعتماد وإدخال».</p>' +
+      '<div id="bkTree"></div>' +
+      '<button class="btn btn-ghost btn-block" id="bkAddCh" style="margin-top:8px">+ إضافة فصل</button>' +
+      '<button class="btn btn-primary btn-block" id="bkApply" style="margin-top:10px">اعتماد وإدخال في المنصة</button>' +
+      "</div>";
+    body.innerHTML = html;
+    drawTree();
+    document.getElementById("bkAddCh").onclick = function () {
+      S.chapters.push({ title: "", page: null, lessons: [] });
+      drawTree();
+    };
+    document.getElementById("bkApply").onclick = function () { collectTree(); apply(); };
+  }
+
+  function drawTree() {
+    var box = document.getElementById("bkTree");
+    if (!box) return;
+    var html = "";
+    S.chapters.forEach(function (c, ci) {
+      html += '<div class="bk-chapter" data-ch="' + ci + '">' +
+        '<div class="bk-ch-head">' +
+          '<span class="bk-num">' + (ci + 1) + "</span>" +
+          '<input class="bk-in" data-k="title" data-ci="' + ci + '" value="' + esc(c.title || "") + '" placeholder="اسم الفصل">' +
+          '<input class="bk-in sm" data-k="page" data-ci="' + ci + '" value="' + esc(c.page || "") + '" placeholder="صفحة" inputmode="numeric">' +
+          '<button class="mini danger" data-delch="' + ci + '" aria-label="حذف الفصل">' + icon("trash", 15) + "</button>" +
+        "</div>" +
+        '<div class="bk-lessons">';
+      (c.lessons || []).forEach(function (l, li) {
+        html += '<div class="bk-lesson" data-ci="' + ci + '" data-li="' + li + '">' +
+          '<input class="bk-in num" data-k="number" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.number || "") + '" placeholder="١-١">' +
+          '<input class="bk-in" data-k="title" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.title || "") + '" placeholder="عنوان الدرس">' +
+          '<input class="bk-in sm" data-k="page" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.page || "") + '" placeholder="صفحة" inputmode="numeric">' +
+          '<button class="mini danger" data-delles="' + ci + ':' + li + '" aria-label="حذف الدرس">' + icon("close", 14) + "</button>" +
+          "</div>";
+      });
+      html += '<button class="bk-addles" data-addles="' + ci + '">+ درس</button></div></div>';
+    });
+    box.innerHTML = html || '<div class="empty">مفيش فصول — ضيف فصل.</div>';
+
+    box.querySelectorAll("[data-delch]").forEach(function (b) {
+      b.onclick = function () { S.chapters.splice(+b.getAttribute("data-delch"), 1); drawTree(); };
+    });
+    box.querySelectorAll("[data-delles]").forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute("data-delles").split(":");
+        S.chapters[+p[0]].lessons.splice(+p[1], 1);
+        drawTree();
+      };
+    });
+    box.querySelectorAll("[data-addles]").forEach(function (b) {
+      b.onclick = function () {
+        collectTree();
+        S.chapters[+b.getAttribute("data-addles")].lessons.push({ number: "", title: "", page: null });
+        drawTree();
+      };
+    });
+  }
+
+  function collectTree() {
+    var box = document.getElementById("bkTree");
+    if (!box) return;
+    box.querySelectorAll("input[data-k]").forEach(function (inp) {
+      var ci = +inp.getAttribute("data-ci");
+      var li = inp.getAttribute("data-li");
+      var k = inp.getAttribute("data-k");
+      if (!S.chapters[ci]) return;
+      if (li === null) S.chapters[ci][k] = inp.value;
+      else if (S.chapters[ci].lessons[li]) S.chapters[ci].lessons[li][k] = inp.value;
+    });
+  }
+
+  function structure() {
+    collectTree();
+    return {
+      book_title: S.title,
+      term: S.term,
+      chapters: S.chapters.map(function (c, i) {
+        return {
+          title: String(c.title || "").trim() || ("فصل " + (i + 1)),
+          page: num(c.page), page_to: num(c.page_to),
+          position: i + 1,
+          lessons: (c.lessons || []).map(function (l, j) {
+            return {
+              number: l.number || "", title: String(l.title || "").trim(),
+              page: num(l.page), position: j + 1,
+              body: l.body || "", pages: l.pages || ""
+            };
+          }).filter(function (l) { return l.title; })
+        };
+      })
+    };
+  }
+
+  /* ---------------- ٤) الإدخال ---------------- */
+  function apply() {
+    var st = structure();
+    if (!st.chapters.length) { toast("مفيش فصول تدخلها"); return; }
+    var btn = document.getElementById("bkApply");
+    if (btn) { btn.disabled = true; btn.textContent = "جاري الإدخال…"; }
+    API.bookSave({
+      title: st.book_title, grade_id: S.gradeId, term: S.term,
+      structure: st, page_count: S.pages.length
+    }).then(function (row) {
+      S.importId = row && row.id;
+      return API.bookApply(S.importId);
+    }).then(function (r) {
+      if (r && r.ok === false) throw new Error(r.error || "الإدخال وقف");
+      S.result = r || {};
+      S.step = 4;
+      drawStep();
+      toast("تم الإدخال");
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = "اعتماد وإدخال في المنصة"; }
+      setMsg("مشكلة: " + ((e && e.message) || "جرّب تاني"), true);
+    });
+  }
+
+  function drawResult(body) {
+    var r = S.result || {};
+    var html = '<div class="bk-card">' +
+      '<div class="bk-review-head"><div><b>اتضاف للمنصة</b><span>' + esc(termLabel(r.term || S.term)) + "</span></div>" +
+      '<span class="bk-pill ok">تم</span></div>' +
+      '<div class="bk-stats">' +
+        '<div><b>' + (r.units_new || 0) + "</b><span>فصل جديد</span></div>" +
+        '<div><b>' + (r.units_updated || 0) + "</b><span>فصل متحدّث</span></div>" +
+        '<div><b>' + (r.lessons_new || 0) + "</b><span>درس جديد</span></div>" +
+        '<div><b>' + (r.lessons_updated || 0) + "</b><span>درس متحدّث</span></div>" +
+      "</div>" +
+      '<p class="small muted" style="margin:10px 0">من كل درس تقدر تولّد مذكرة أو امتحان من نص الدرس اللي اتخزن وقت الاستيراد.</p>' +
+      '<div class="bk-lesson-list">';
+    S.chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) {
+        if (!l.title) return;
+        html += '<div class="bk-gen" data-lesson="' + esc(l.title) + '">' +
+          '<div class="bk-gen-t"><b>' + esc(l.title) + "</b><span>" + esc(c.title || "") +
+            (l.body ? " · " + l.body.length + " حرف" : " · مفيش نص") + "</span></div>" +
+          '<button class="mini-btn" data-memo="' + esc(l.title) + '">' + icon("pen", 14) + " مذكرة</button>" +
+          '<button class="mini-btn" data-exam="' + esc(l.title) + '">' + icon("quiz", 14) + " امتحان</button>" +
+          "</div>";
+      });
+    });
+    html += "</div>" +
+      '<button class="btn btn-ghost btn-block" id="bkAgain" style="margin-top:10px">استيراد كتاب تاني</button>' +
+      "</div>";
+    body.innerHTML = html;
+
+    document.getElementById("bkAgain").onclick = function () { mount(document.getElementById("view")); };
+    body.querySelectorAll("[data-memo]").forEach(function (b) {
+      b.onclick = function () { gen("memo", b.getAttribute("data-memo")); };
+    });
+    body.querySelectorAll("[data-exam]").forEach(function (b) {
+      b.onclick = function () { gen("exam", b.getAttribute("data-exam")); };
+    });
+  }
+
+  function findLesson(title) {
+    var out = null;
+    S.chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) { if (l.title === title) out = l; });
+    });
+    return out;
+  }
+
+  function gen(kind, title) {
+    var l = findLesson(title);
+    if (!l) return;
+    if (!l.body || l.body.length < 80) { toast("الدرس مالوش نص مستورد — مش هينفع نولّد منه"); return; }
+    toast(kind === "memo" ? "بنكتب المذكرة…" : "بنكتب الامتحان…");
+    API.bookAI(kind, { title: l.title, body: l.body, grade: S.gradeId, term: S.term })
+      .then(function (r) {
+        if (r && r.ok === false) throw new Error(r.error || "التوليد وقف");
+        showResult(kind, l, r || {});
+      })
+      .catch(function (e) { toast("مشكلة: " + ((e && e.message) || "جرّب تاني")); });
+  }
+
+  function showResult(kind, lesson, r) {
+    var back = document.createElement("div");
+    back.className = "modal-backdrop";
+    var inner = kind === "memo"
+      ? '<h3>مذكرة: ' + esc(lesson.title) + "</h3><div class=\"bk-memo\">" + esc(r.memo || "").replace(/\n/g, "<br>") + "</div>"
+      : '<h3>امتحان: ' + esc(lesson.title) + "</h3>" + (r.questions || []).map(function (q, i) {
+          return '<div class="bk-q"><b>' + (i + 1) + ". " + esc(q.text || "") + "</b><ol>" +
+            (q.options || []).map(function (o) { return "<li>" + esc(o) + "</li>"; }).join("") +
+            "</ol></div>";
+        }).join("");
+    back.innerHTML = '<div class="modal">' + inner +
+      '<div class="form-actions"><button class="btn btn-ghost" id="bkCancel">إلغاء</button>' +
+      '<button class="btn btn-primary" id="bkSave">حفظ في الدرس</button></div></div>';
+    document.body.appendChild(back);
+    back.querySelector("#bkCancel").onclick = function () { back.remove(); };
+    back.querySelector("#bkSave").onclick = function () {
+      var btn = back.querySelector("#bkSave");
+      btn.disabled = true;
+      API.bookSaveGenerated(kind, lesson.title, r, S.gradeId).then(function () {
+        back.remove();
+        toast("اتحفظ في الدرس");
+      }).catch(function (e) {
+        btn.disabled = false;
+        toast("مشكلة: " + ((e && e.message) || "جرّب تاني"));
+      });
+    };
+  }
+
+  window.EDU_BOOK = { mount: mount, sampleTree: sampleTree };
+})();

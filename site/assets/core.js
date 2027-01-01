@@ -908,6 +908,56 @@
     return Promise.resolve(0);
   }
 
+  /* استيراد كتاب في وضع المعاينة: نفس قواعد book_apply (بدون تكرار) */
+  function demoBookApply(id) {
+    demoLoadQuiet();
+    if (!demo.db.book_imports) demo.db.book_imports = [];
+    var row = demo.db.book_imports.filter(function (b) { return b.id === id; })[0];
+    if (!row) return { ok: false, error: "الاستيراد مش موجود" };
+    var st = row.structure || {};
+    var term = st.term === "term2" ? "term2" : "term1";
+    var nu = 0, uu = 0, nl = 0, lu = 0;
+    (st.chapters || []).forEach(function (c, i) {
+      var unit = demo.db.units.filter(function (u) {
+        return u.grade_id === row.grade_id && (u.term || "term1") === term &&
+          String(u.title || "").trim() === String(c.title || "").trim();
+      })[0];
+      if (!unit) {
+        unit = {
+          id: nid(), grade_id: row.grade_id, title: c.title || ("فصل " + (i + 1)),
+          description: "", position: i + 1, is_published: true, term: term,
+          page_from: c.page || null, page_to: c.page_to || null,
+          source_book: id, created_at: new Date().toISOString()
+        };
+        demo.db.units.push(unit); nu++;
+      } else { unit.term = term; uu++; }
+      (c.lessons || []).forEach(function (l, j) {
+        var les = demo.db.lessons.filter(function (x) {
+          return x.unit_id === unit.id && String(x.title || "").trim() === String(l.title || "").trim();
+        })[0];
+        if (!les) {
+          demo.db.lessons.push({
+            id: nid(), unit_id: unit.id, title: l.title, description: l.summary || "",
+            video_source: "none", youtube_url: "", video_path: null, position: j + 1,
+            is_published: true, body: l.body || "", body_pages: l.pages || "",
+            source_book: id, created_at: new Date().toISOString()
+          });
+          nl++;
+        } else {
+          if (l.body) les.body = l.body;
+          if (l.pages) les.body_pages = l.pages;
+          lu++;
+        }
+      });
+    });
+    row.status = "applied";
+    row.applied_at = new Date().toISOString();
+    row.term = term;
+    row.stats = { units_new: nu, units_updated: uu, lessons_new: nl, lessons_updated: lu };
+    demoSave();
+    return { ok: true, units_new: nu, units_updated: uu, lessons_new: nl, lessons_updated: lu, term: term };
+  }
+
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
   var API = {
     live: LIVE && !DEMO_ONLY,
@@ -1421,6 +1471,78 @@
           body: JSON.stringify(Object.assign({ action: action }, payload || {}))
         }, 60000);
       });
+    },
+
+    /* --- استيراد كتاب الوزارة ---
+       التحليل بيروح لدالة الحافة book (المفتاح هناك مش هنا)،
+       والكتابة في قاعدة البيانات بعد موافقة المدرس بس. */
+    bookAI: function (action, payload) {
+      if (!LIVE || DEMO_ONLY) return Promise.reject(new Error("التحليل بالذكاء الاصطناعي بيشتغل بعد ربط Supabase"));
+      return ensureToken().then(function (token) {
+        return fetchJSON(BASE + "/functions/v1/book", {
+          method: "POST",
+          headers: { apikey: ANON, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(Object.assign({ action: action }, payload || {}))
+        }, 180000);
+      });
+    },
+    bookSave: function (row) {
+      if (LIVE && !DEMO_ONLY) return insert("book_imports", row);
+      if (!demo.db.book_imports) demo.db.book_imports = [];
+      var r = Object.assign({ id: nid(), status: "draft", created_at: new Date().toISOString() }, row);
+      demo.db.book_imports.push(r);
+      demoSave();
+      return Promise.resolve(r);
+    },
+    bookApply: function (id) {
+      if (LIVE && !DEMO_ONLY) return rpc("book_apply", { p_import_id: id });
+      return Promise.resolve(demoBookApply(id));
+    },
+    bookSaveGenerated: function (kind, lessonTitle, result, gradeId) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("lessons", { select: "id,unit_id", title: "eq." + lessonTitle, limit: "1" }).then(function (rows) {
+          var l = rows && rows[0];
+          if (!l) throw new Error("الدرس مش موجود في المنصة");
+          if (kind === "memo") {
+            return patch("lessons", l.id, { memo: result.memo || "" });
+          }
+          var qs = (result.questions || []).map(function (q) {
+            return {
+              question_text: q.text || "",
+              options: q.options || [],
+              correct_index: Math.max(0, (q.options || []).indexOf(q.answer))
+            };
+          }).filter(function (q) { return q.question_text && q.options.length; });
+          if (!qs.length) throw new Error("الامتحان مرجعش أسئلة");
+          return insert("quizzes", { lesson_id: l.id, title: result.title || "امتحان " + lessonTitle, is_published: true })
+            .then(function (quiz) {
+              var chain = Promise.resolve();
+              qs.forEach(function (q, i) {
+                chain = chain.then(function () {
+                  return insert("questions", Object.assign({ quiz_id: quiz.id, position: i + 1 }, q));
+                });
+              });
+              return chain;
+            });
+        });
+      }
+      /* المعاينة */
+      demoLoadQuiet();
+      var lesson = demo.db.lessons.filter(function (l) { return l.title === lessonTitle; })[0];
+      if (!lesson) return Promise.reject(new Error("الدرس مش موجود"));
+      if (kind === "memo") lesson.memo = result.memo || "";
+      else {
+        var qz = { id: nid(), lesson_id: lesson.id, title: result.title || ("امتحان " + lessonTitle), is_published: true, created_at: new Date().toISOString() };
+        demo.db.quizzes.push(qz);
+        (result.questions || []).forEach(function (q, i) {
+          demo.db.questions.push({
+            id: nid(), quiz_id: qz.id, question_text: q.text || "", options: q.options || [],
+            correct_index: Math.max(0, (q.options || []).indexOf(q.answer)), position: i + 1, created_at: new Date().toISOString()
+          });
+        });
+      }
+      demoSave();
+      return Promise.resolve({ ok: true });
     },
 
     /* --- التخزين --- */
