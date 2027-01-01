@@ -376,6 +376,12 @@
         { id: "fl2", lesson_id: "ls1", title: "ورقة تدريبات على الخواص", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, position: 2, created_at: t },
         { id: "fl3", lesson_id: "ls2", title: "مذكرة حالات المادة", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, position: 1, created_at: t }
       ],
+      materials: [
+        { id: "mt1", grade_id: "gr4", kind: "explain", title: "مذكرة شرح الوحدة الأولى كاملة", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, position: 1, created_at: nowISO(-52) },
+        { id: "mt2", grade_id: "gr4", kind: "review", title: "مراجعة ليلة الامتحان — الوحدة الأولى", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, position: 2, created_at: nowISO(-30) },
+        { id: "mt3", grade_id: "gr4", kind: "questions", title: "أسئلة وتدريبات على المادة وخواصها", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, position: 3, created_at: nowISO(-20) },
+        { id: "mt4", grade_id: "gr4", kind: "exams", title: "امتحان الشهر الأول", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, position: 4, created_at: nowISO(-6) }
+      ],
       quizzes: [
         { id: "qz1", lesson_id: "ls1", title: "امتحان الدرس الأول", is_published: true, created_at: t }
       ],
@@ -431,7 +437,7 @@
     try { raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null"); } catch (e) { raw = null; }
     if (!raw || !raw.stages) { raw = demoSeed(); }
     demo.db = raw;
-    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages", "ai_usage", "notifications"].forEach(function (t) {
+    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages", "ai_usage", "notifications", "materials"].forEach(function (t) {
       if (!Array.isArray(demo.db[t])) demo.db[t] = [];
     });
     if (!demo.db.settings) demo.db.settings = demoSeed().settings;
@@ -496,6 +502,7 @@
       var q2 = demo.db.quizzes.filter(function (q) { return l2.indexOf(q.lesson_id) > -1; }).map(function (q) { return q.id; });
       demo.db.quizzes = demo.db.quizzes.filter(function (q) { return q2.indexOf(q.id) < 0; });
       demo.db.questions = demo.db.questions.filter(function (q) { return q2.indexOf(q.quiz_id) < 0; });
+      if (Array.isArray(demo.db.materials)) demo.db.materials = demo.db.materials.filter(function (m) { return m.grade_id !== id; });
     } else if (table === "units") {
       var l3 = demo.db.lessons.filter(function (l) { return l.unit_id === id; }).map(function (l) { return l.id; });
       demo.db.lessons = demo.db.lessons.filter(function (l) { return l3.indexOf(l.id) < 0; });
@@ -959,6 +966,21 @@
     return { ok: true, units_new: nu, units_updated: uu, lessons_new: nl, lessons_updated: lu, term: term };
   }
 
+  /* ---------------- أنواع مذكرات الصف ----------------
+     مذكرات الصف مربوطة بالصف نفسه مش بدرس، وأربع أنواع بس. */
+  var MATERIAL_KINDS = [
+    { key: "explain",   label: "شرح",      ic: "book",    cls: "mk-explain" },
+    { key: "review",    label: "مراجعة",   ic: "refresh", cls: "mk-review" },
+    { key: "questions", label: "أسئلة",    ic: "pen",     cls: "mk-questions" },
+    { key: "exams",     label: "امتحانات", ic: "quiz",    cls: "mk-exams" }
+  ];
+  function materialKind(k) {
+    for (var i = 0; i < MATERIAL_KINDS.length; i++) {
+      if (MATERIAL_KINDS[i].key === k) return MATERIAL_KINDS[i];
+    }
+    return MATERIAL_KINDS[0];
+  }
+
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
   var API = {
     live: LIVE && !DEMO_ONLY,
@@ -1058,6 +1080,18 @@
     listFiles: function (lessonId) {
       if (LIVE && !DEMO_ONLY) return select("lesson_files", { lesson_id: "eq." + lessonId, order: "position.asc,created_at.asc" });
       return Promise.resolve(demo.db.files.filter(function (f) { return f.lesson_id === lessonId; }).sort(sortPos));
+    },
+    /* مذكرات وامتحانات الصف — من غير رقم صف بترجع كل حاجة (للمدرس) */
+    listMaterials: function (gradeId) {
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "created_at.desc" };
+        if (gradeId) p.grade_id = "eq." + gradeId;
+        return select("grade_materials", p);
+      }
+      var list = (demo.db.materials || []).filter(function (m) { return !gradeId || m.grade_id === gradeId; });
+      return Promise.resolve(list.sort(function (a, b) {
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      }));
     },
     getQuiz: function (lessonId) {
       if (LIVE && !DEMO_ONLY) return select("quizzes", { lesson_id: "eq." + lessonId }).then(function (r) { return r[0] || null; });
@@ -1676,6 +1710,8 @@
     currentUser: function () { return session; },
     hasSession: function () { return !!(session && session.access_token); },
     sortPos: sortPos,
+    MATERIAL_KINDS: MATERIAL_KINDS,
+    materialKind: materialKind,
     groupViews: groupViews,
     icon: icon,
     forceDemo: forceDemo,

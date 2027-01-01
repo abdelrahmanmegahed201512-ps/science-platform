@@ -18,6 +18,7 @@
   var POLL_MS = 45000;
   var KINDS = {
     lesson:   { ic: "book",  cls: "k-lesson" },
+    material: { ic: "book",  cls: "k-lesson" },
     quiz:     { ic: "quiz",  cls: "k-quiz" },
     chat:     { ic: "chat",  cls: "k-chat" },
     room:     { ic: "chat",  cls: "k-chat" },

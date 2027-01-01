@@ -206,7 +206,12 @@
       return API.listLessonsForUnits(units.map(function (u) { return u.id; })).then(function (lessons) {
         var cnt = {};
         lessons.forEach(function (l) { cnt[l.unit_id] = (cnt[l.unit_id] || 0) + 1; });
-        var html = '<div class="section" style="padding-top:18px"><div class="section-title"><span class="dot"></span>الوحدات' +
+        var html = '<div class="section" style="padding-top:18px">' +
+          '<div class="list" style="margin-bottom:14px"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
+          '<div class="ico">' + icon("upload", 17) + '</div>' +
+          '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات</span></div>' +
+          '<div class="arrow">' + ICON_NEXT + '</div></a></div>' +
+          '<div class="section-title"><span class="dot"></span>الوحدات' +
           '<span class="count">' + units.length + "</span></div><div class=\"list\">";
         if (!units.length) html += emptyBox("inbox", "لسه مفيش وحدات في الصف ده.");
         units.forEach(function (u, ui) {
@@ -249,6 +254,101 @@
         html += "</div></div>";
         view.innerHTML = html;
         bindGo();
+      });
+    }).catch(fail);
+  }
+
+  /* ---------------- مذكرات وامتحانات الصف ----------------
+     الملفات دي مربوطة بالصف نفسه مش بدرس، فبتظهر لكل طلبة
+     الصف في مكان واحد: شرح / مراجعة / أسئلة / امتحانات. */
+  var MAT = { kind: "all" };
+
+  function matCounts(list) {
+    var out = [];
+    window.EDU.MATERIAL_KINDS.forEach(function (k) {
+      var n = list.filter(function (m) { return m.kind === k.key; }).length;
+      if (n) out.push(n + " " + k.label);
+    });
+    return out.join(" · ");
+  }
+
+  function downloadMaterial(m) {
+    toast("جاري تحضير الملف…");
+    API.fileUrl(m.storage_path).then(function (url) {
+      if (!url) throw new Error("الملف مش متاح");
+      return fetch(url, { cache: "force-cache" }).then(function (r) {
+        if (!r.ok) throw new Error("تعذّر تحميل الملف (" + r.status + ")");
+        return r.blob();
+      });
+    }).then(function (blob) {
+      var a = document.createElement("a");
+      var u = URL.createObjectURL(blob);
+      a.href = u;
+      a.download = (m.title || "ملف").replace(/[\\/:*?"<>|]/g, " ") + ".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
+    }).catch(function (e) { toast("مشكلة: " + humanError(e)); });
+  }
+
+  function renderMaterials() {
+    if (!guardContent()) return;
+    var gid = ME.grade_id;
+    if (!gid) {
+      setTopbar("مذكرات وامتحانات الصف", "", "#/");
+      view.innerHTML = emptyBox("inbox", "الصفحة دي بتفتح من صفّك.");
+      return;
+    }
+    loading();
+    API.listMaterials(gid).then(function (rows) {
+      var mats = (rows || []).filter(function (m) { return m.is_published !== false; });
+      var kinds = window.EDU.MATERIAL_KINDS;
+      setTopbar("مذكرات وامتحانات الصف", ME.grade_name || "", "#/grade/" + gid);
+
+      var chips = '<button class="chip' + (MAT.kind === "all" ? " on" : "") + '" data-kind="all">الكل (' + mats.length + ")</button>";
+      kinds.forEach(function (k) {
+        var n = mats.filter(function (m) { return m.kind === k.key; }).length;
+        chips += '<button class="chip' + (MAT.kind === k.key ? " on" : "") + '" data-kind="' + k.key + '">' +
+          esc(k.label) + (n ? " (" + n + ")" : "") + "</button>";
+      });
+
+      var shown = MAT.kind === "all" ? mats : mats.filter(function (m) { return m.kind === MAT.kind; });
+      var html = '<div class="section" style="padding-top:12px"><div class="chips" style="flex-wrap:wrap;overflow:visible">' + chips + "</div>";
+      if (!mats.length) {
+        html += emptyBox("inbox", "المدرس لسه ما رفعش مذكرات للصف ده.");
+      } else if (!shown.length) {
+        html += emptyBox("inbox", "مفيش ملفات من النوع ده لسه.");
+      } else {
+        html += '<div class="list">';
+        shown.forEach(function (m, i) {
+          var k = E.materialKind(m.kind);
+          html += '<div class="file-row mat-row" data-mat="' + i + '" role="button" tabindex="0">' +
+            '<div class="ico">PDF</div>' +
+            '<div class="body"><b>' + esc(m.title) + "</b><span>" +
+            '<i class="mk ' + k.cls + '">' + esc(k.label) + "</i>" +
+            (m.size_bytes ? " · " + fmtSize(m.size_bytes) : "") +
+            (m.created_at ? " · " + esc(fmtDate(m.created_at)) : "") + "</span></div>" +
+            '<button class="dl-btn" data-dl="' + i + '" type="button">تحميل</button>' +
+            "</div>";
+        });
+        html += "</div>";
+      }
+      html += "</div>";
+      html += '<div class="foot">الملف بيتفتح جوه المنصة، أو تنزّله على جهازك.</div>';
+      view.innerHTML = html;
+
+      view.querySelectorAll("[data-kind]").forEach(function (b) {
+        b.onclick = function () { MAT.kind = b.getAttribute("data-kind"); renderMaterials(); };
+      });
+      view.querySelectorAll("[data-mat]").forEach(function (el) {
+        el.onclick = function () { openFile(shown[+el.getAttribute("data-mat")]); };
+      });
+      view.querySelectorAll("[data-dl]").forEach(function (el) {
+        el.onclick = function (ev) {
+          ev.stopPropagation();
+          downloadMaterial(shown[+el.getAttribute("data-dl")]);
+        };
       });
     }).catch(fail);
   }
@@ -532,9 +632,11 @@
     loading();
     Promise.all([
       API.listUnits(ME.grade_id), API.listAttempts(), API.listViews(),
-      API.chatUnread(false).catch(function () { return 0; })
+      API.chatUnread(false).catch(function () { return 0; }),
+      API.listMaterials(ME.grade_id).catch(function () { return []; })
     ]).then(function (r) {
       var units = r[0] || [], attempts = r[1] || [], views = r[2] || [], chatNew = Number(r[3]) || 0;
+      var mats = (r[4] || []).filter(function (m) { return m.is_published !== false; });
       var lessonIds = {};
       views.forEach(function (v) { lessonIds[v.lesson_id] = true; });
       var avg = attempts.length
@@ -564,6 +666,15 @@
         '<div class="ico">' + icon("chat", 18) + "</div>" +
         '<div class="body"><b>غرفة الصف</b><span>اسأل المدرس وزملاءك في صفك</span></div>' +
         '<div class="arrow">' + ICON_NEXT + "</div></div></div></div>";
+
+      if (mats.length) {
+        html += '<div class="section"><div class="section-title"><span class="dot"></span>مذكرات وامتحانات الصف' +
+          '<span class="count">' + mats.length + '</span></div>' +
+          '<div class="list"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
+          '<div class="ico">' + icon("upload", 17) + '</div>' +
+          '<div class="body"><b>مذكرات وامتحانات صفك</b><span>' + esc(matCounts(mats)) + '</span></div>' +
+          '<div class="arrow">' + ICON_NEXT + '</div></a></div></div>';
+      }
 
       html += '<div class="section"><div class="section-title"><span class="dot"></span>وحدات صفك' +
         '<span class="count">' + units.length + "</span></div><div class=\"list\">";
@@ -1165,6 +1276,7 @@
       if (p[0] === "login" || p[0] === "signin" || p[0] === "account") return renderLogin();
       if (p[0] === "subscribe") return renderSubscribe();
       if (p[0] === "room") return renderRoom();
+      if (p[0] === "materials") return renderMaterials();
       if (p[0] === "report") return ME.kind === "parent" ? renderReport() : renderHome();
       if (p[0] === "stage") return renderStage(p[1]);
       if (p[0] === "grade") return renderGrade(p[1]);
