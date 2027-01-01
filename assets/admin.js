@@ -1,0 +1,1042 @@
+/* =========================================================
+   المنصة التعليمية — لوحة تحكم المدرس
+   ========================================================= */
+(function () {
+  "use strict";
+  var E = window.EDU, API = E.API, esc = E.esc, toast = E.toast, icon = E.icon;
+  var view = document.getElementById("view");
+  var topbar = document.getElementById("topbar");
+  var settings = null;
+  var ICON_BACK = E.icon("back", 19);
+
+  /* ---------------- أدوات ---------------- */
+  function errMsg(e) {
+    if (!e) return "خطأ غير معروف";
+    if (e.status === 401 || e.status === 403) return "الجلسة انتهت — اعمل تحديث للصفحة وادخل تاني";
+    return e.message || String(e);
+  }
+  function loadingHtml() { return '<div class="loading"><div class="spinner"></div>جاري التحميل…</div>'; }
+  function firstName(n) {
+    var p = String(n || "").replace(/^[\u0600-\u06FF]{1,3}\.\s*/, "").trim().split(/\s+/);
+    return p[0] || "";
+  }
+  function setTop(title, sub, backHash) {
+    var html = backHash
+      ? '<button class="icon-btn plain" id="backBtn" aria-label="رجوع">' + ICON_BACK + "</button>"
+      : '<div class="logo">' + icon("flask", 19) + "</div>";
+    html += '<div class="titles"><div class="t1">' + esc(title || "") + "</div>" +
+      (sub ? '<div class="t2">' + esc(sub) + "</div>" : "") + "</div><div class=\"spacer\"></div>";
+    html += '<a class="icon-btn" href="index.html" title="عرض الموقع">' + icon("globe", 18) + "</a>";
+    if (E.LIVE) html += '<button class="icon-btn" id="logoutBtn" title="خروج">' + icon("logout", 18) + "</button>";
+    topbar.innerHTML = html;
+    if (backHash) document.getElementById("backBtn").onclick = function () { location.hash = backHash; };
+    if (E.LIVE) {
+      document.getElementById("logoutBtn").onclick = function () {
+        if (!confirm("تخرج من لوحة التحكم؟")) return;
+        E.logout();
+        location.reload();
+      };
+    }
+  }
+  function fieldHtml(f, i) {
+    var id = "fld" + i;
+    if (f.type === "checkbox") {
+      return '<div class="switch"><input type="checkbox" id="' + id + '" data-k="' + esc(f.key) + '"' +
+        (f.value ? " checked" : "") + '><label for="' + id + '">' + esc(f.label) + "</label></div>";
+    }
+    var body;
+    if (f.type === "textarea") {
+      body = '<textarea id="' + id + '" data-k="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '">' + esc(f.value || "") + "</textarea>";
+    } else if (f.type === "select") {
+      body = '<select id="' + id + '" data-k="' + esc(f.key) + '">' + (f.options || []).map(function (o) {
+        return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(f.value) ? " selected" : "") + ">" + esc(o.t) + "</option>";
+      }).join("") + "</select>";
+    } else {
+      body = '<input type="text" id="' + id + '" data-k="' + esc(f.key) + '" value="' + esc(f.value || "") + '" placeholder="' + esc(f.placeholder || "") + '">';
+    }
+    return '<div class="field"><label for="' + id + '">' + esc(f.label) + "</label>" + body +
+      (f.hint ? '<div class="hint">' + esc(f.hint) + "</div>" : "") + "</div>";
+  }
+  function modal(opts) {
+    var back = document.createElement("div");
+    back.className = "modal-backdrop";
+    back.innerHTML = '<div class="modal"><h3>' + esc(opts.title) + "</h3>" +
+      '<form id="mForm" novalidate>' + (opts.fields || []).map(fieldHtml).join("") + "</form>" +
+      '<div class="form-actions"><button class="btn btn-ghost" id="mCancel" type="button">إلغاء</button>' +
+      '<button class="btn btn-primary" id="mOk" type="button">' + esc(opts.submit || "حفظ") + "</button></div></div>";
+    document.body.appendChild(back);
+    function close() { if (back.parentNode) back.remove(); }
+    back.addEventListener("click", function (e) { if (e.target === back) close(); });
+    back.querySelector("#mCancel").onclick = close;
+    back.querySelector("#mOk").onclick = function () {
+      var values = {};
+      back.querySelectorAll("[data-k]").forEach(function (el) {
+        values[el.getAttribute("data-k")] = el.type === "checkbox" ? el.checked : String(el.value || "").trim();
+      });
+      var btn = this;
+      var r = opts.onSubmit(values, close);
+      if (r && r.then) {
+        btn.disabled = true;
+        r.then(function () { btn.disabled = false; })
+          .catch(function (e) { btn.disabled = false; toast("مشكلة: " + errMsg(e)); });
+      }
+    };
+    var first = back.querySelector("input,textarea,select");
+    if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 150);
+    return close;
+  }
+  function deleteRow(table, id, msg, after) {
+    if (!confirm(msg)) return;
+    API.remove(table, id).then(function () {
+      toast("تم الحذف");
+      after();
+    }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+  }
+  function nextPos(list) {
+    return list.reduce(function (m, x) { return Math.max(m, Number(x.position) || 0); }, 0) + 1;
+  }
+
+  /* ---------------- شاشة قائمة عامة ---------------- */
+  function drill(opts) {
+    setTop(opts.title, opts.sub, opts.back);
+    view.innerHTML = loadingHtml();
+    opts.load().then(function (items) {
+      var html = '<div class="sec-head"><h2>' + esc(opts.heading) + "</h2>" +
+        (opts.addLabel ? '<button class="btn btn-primary btn-sm" id="addBtn">+ ' + esc(opts.addLabel) + "</button>" : "") + "</div>";
+      html += '<div class="section"><div class="list">';
+      if (!items.length) {
+        html += '<div class="empty"><span class="e-ico">' + icon("inbox", 26) + "</span>" + esc(opts.empty || "لسه مفيش حاجة هنا.") + "</div>";
+      }
+      items.forEach(function (it, i) {
+        var r = opts.row(it, i);
+        html += '<div class="manage-row">' +
+          '<div class="body" data-open="' + i + '"><b>' + esc(r.title) + "</b>" +
+          (r.sub ? "<span>" + esc(r.sub) + "</span>" : "") + "</div>" +
+          (r.badge || "") +
+          '<button class="mini" data-edit="' + i + '" aria-label="تعديل">' + icon("pen", 15) + "</button>" +
+          '<button class="mini danger" data-del="' + i + '" aria-label="حذف">' + icon("trash", 15) + "</button>" +
+          "</div>";
+      });
+      html += "</div></div>";
+      if (opts.footer) html += opts.footer;
+      view.innerHTML = html;
+      if (opts.addLabel) document.getElementById("addBtn").onclick = function () { opts.onAdd(); };
+      view.querySelectorAll("[data-open]").forEach(function (el) {
+        el.onclick = function () { opts.onOpen(items[+el.getAttribute("data-open")]); };
+      });
+      view.querySelectorAll("[data-edit]").forEach(function (el) {
+        el.onclick = function () { opts.onEdit(items[+el.getAttribute("data-edit")]); };
+      });
+      view.querySelectorAll("[data-del]").forEach(function (el) {
+        el.onclick = function () { opts.onDelete(items[+el.getAttribute("data-del")]); };
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  /* ---------------- الرئيسية ---------------- */
+  function tile(ic, title, sub, href) {
+    return '<a class="tile" href="' + esc(href) + '"><div class="ico">' + icon(ic, 19) + "</div><b>" +
+      esc(title) + "</b><span>" + esc(sub) + "</span></a>";
+  }
+  function screenHome() {
+    setTop("لوحة التحكم", settings ? settings.teacher_name : "");
+    view.innerHTML = loadingHtml();
+    Promise.all([API.listStages(), API.listGrades(), API.listUnits(), API.listLessons(), API.listStudents(), API.listRequests()]).then(function (r) {
+      var stages = r[0], grades = r[1], units = r[2], lessons = r[3], students = r[4] || [], requests = r[5] || [];
+      var pending = requests.filter(function (x) { return x.status === "pending"; }).length;
+      var expiring = students.filter(function (st) {
+        if ((st.kind || "present") !== "paid" || !st.expires_at) return false;
+        var d = daysLeft(st.expires_at);
+        return d !== null && d >= 0 && d <= 7;
+      }).length;
+      var expired = students.filter(function (st) { return studentStatus(st) === "expired"; }).length;
+      var html = '<div class="admin-head"><h1>أهلاً ' + esc(firstName(settings.teacher_name)) + "</h1>" +
+        "<p>من هنا بتضيف المحتوى اللي هيظهر للطلبة على الموقع.</p></div>";
+      html += '<div class="section" style="margin-top:12px"><div class="stats stats-4">' +
+        '<div class="stat"><b>' + students.length + "</b><span>طالب</span></div>" +
+        '<div class="stat"><b>' + lessons.length + "</b><span>درس</span></div>" +
+        '<div class="stat"><b>' + units.length + "</b><span>وحدة</span></div>" +
+        '<div class="stat"><b>' + grades.length + "</b><span>صف</span></div>" +
+        "</div></div>";
+
+      if (pending || expiring || expired) {
+        html += '<div class="section" style="margin-top:14px">';
+        if (pending) {
+          html += '<div class="alert-card" data-alert="req"><span>' + icon("inbox", 18) + "</span>طلبات تفعيل مستنية<span class=\"n\">" + pending + "</span></div>";
+        }
+        if (expiring) {
+          html += '<div class="alert-card" data-alert="exp"><span>' + icon("clock", 18) + "</span>اشتراكات هتنتهي خلال ٧ أيام<span class=\"n\">" + expiring + "</span></div>";
+        }
+        if (expired) {
+          html += '<div class="alert-card danger" data-alert="exp"><span>' + icon("key", 18) + "</span>اشتراكات منتهية<span class=\"n\">" + expired + "</span></div>";
+        }
+        html += "</div>";
+      }
+      html += '<div class="section" style="margin-top:16px"><div class="grid-2">' +
+        tile("book", "إدارة المحتوى", "مراحل ← صفوف ← وحدات ← دروس", "#/stages") +
+        tile("users", "الطلبة", students.length + " حساب · أكواد واشتراكات", "#/students") +
+        tile("gear", "إعدادات الصفحة", "الاسم ورقم الدفع والعلامة المائية", "#/settings") +
+        tile("globe", "الموقع للطلبة", "افتح الصفحة الرئيسية", "index.html") +
+        (!E.LIVE ? '<a class="tile" href="#" id="resetDemo"><div class="ico">' + icon("refresh", 19) + "</div><b>استعادة البيانات التجريبية</b><span>يرجّع المحتوى الافتراضي</span></a>" : "") +
+        "</div></div>";
+      html += '<div class="foot" style="margin-top:24px">أي تعديل بتحفظه هنا بيظهر على الموقع فورًا.</div>';
+      view.innerHTML = html;
+      view.querySelectorAll("[data-alert]").forEach(function (a) {
+        a.onclick = function () {
+          if (a.getAttribute("data-alert") === "req") { studentFilter = "req"; location.hash = "#/students"; }
+          else { studentFilter = "all"; location.hash = "#/students"; }
+          if (location.hash === "#/students") screenStudents();
+        };
+      });
+      var rd = document.getElementById("resetDemo");
+      if (rd) rd.onclick = function (e) {
+        e.preventDefault();
+        if (!confirm("ترجّع البيانات التجريبية من الأول؟")) return;
+        API.resetDemo();
+        toast("تم");
+        screenHome();
+      };
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  /* ---------------- المراحل ---------------- */
+  function screenStages() {
+    drill({
+      title: "المحتوى", sub: "المراحل الدراسية", back: "#/", heading: "المراحل الدراسية", addLabel: "مرحلة",
+      load: function () { return API.listStages(); },
+      empty: "ابدأ بإضافة مرحلة زي «المرحلة الإعدادية».",
+      row: function (s) { return { title: s.name, sub: s.description || "" }; },
+      onOpen: function (s) { location.hash = "#/stage/" + s.id; },
+      onAdd: function () { editStage(null); },
+      onEdit: function (s) { editStage(s); },
+      onDelete: function (s) {
+        deleteRow("stages", s.id, "المرحلة «" + s.name + "» هتتشال معاها كل الصفوف والوحدات والدروس اللي جواها. متأكد؟", screenStages);
+      }
+    });
+  }
+  function editStage(s) {
+    modal({
+      title: s ? "تعديل المرحلة" : "إضافة مرحلة",
+      fields: [
+        { key: "name", label: "اسم المرحلة", value: s ? s.name : "", placeholder: "مثال: المرحلة الإعدادية" },
+        { key: "description", label: "وصف قصير (اختياري)", type: "textarea", value: s ? s.description : "" }
+      ],
+      onSubmit: function (v, close) {
+        if (!v.name) { toast("اكتب اسم المرحلة"); return; }
+        var row = { name: v.name, description: v.description || null };
+        var p = s ? API.update("stages", s.id, row)
+          : API.listStages().then(function (list) { return API.create("stages", Object.assign({ position: nextPos(list) }, row)); });
+        return p.then(function () { close(); toast(s ? "تم التعديل" : "تمت الإضافة"); screenStages(); });
+      }
+    });
+  }
+
+  /* ---------------- الصفوف ---------------- */
+  function screenStage(stageId) {
+    API.getStage(stageId).then(function (stage) {
+      if (!stage) { location.hash = "#/stages"; return; }
+      drill({
+        title: stage.name, sub: "الصفوف", back: "#/stages", heading: "الصفوف", addLabel: "صف",
+        load: function () { return API.listGrades(stageId); },
+        empty: "ضيف الصفوف اللي بتدرّسها في المرحلة دي.",
+        row: function (g) { return { title: g.name }; },
+        onOpen: function (g) { location.hash = "#/grade/" + g.id; },
+        onAdd: function () { editGrade(null, stageId); },
+        onEdit: function (g) { editGrade(g, stageId); },
+        onDelete: function (g) {
+          deleteRow("grades", g.id, "الصف «" + g.name + "» هيتشال معاه كل الوحدات والدروس. متأكد؟", function () { screenStage(stageId); });
+        }
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+  function editGrade(g, stageId) {
+    modal({
+      title: g ? "تعديل الصف" : "إضافة صف",
+      fields: [{ key: "name", label: "اسم الصف", value: g ? g.name : "", placeholder: "مثال: الصف الأول الإعدادي" }],
+      onSubmit: function (v, close) {
+        if (!v.name) { toast("اكتب اسم الصف"); return; }
+        var p = g ? API.update("grades", g.id, { name: v.name })
+          : API.listGrades(stageId).then(function (list) {
+            return API.create("grades", { stage_id: stageId, name: v.name, position: nextPos(list) });
+          });
+        return p.then(function () { close(); toast("تم"); screenStage(stageId); });
+      }
+    });
+  }
+
+  /* ---------------- الوحدات ---------------- */
+  function screenGrade(gradeId) {
+    API.getGrade(gradeId).then(function (grade) {
+      if (!grade) { location.hash = "#/stages"; return; }
+      drill({
+        title: grade.name, sub: "الوحدات", back: "#/stage/" + grade.stage_id, heading: "الوحدات", addLabel: "وحدة",
+        load: function () { return API.listUnits(gradeId); },
+        empty: "ضيف أول وحدة في الصف ده.",
+        row: function (u) {
+          return { title: u.title, sub: u.description || "", badge: u.is_published === false ? '<span class="pill warn">مخفي</span>' : "" };
+        },
+        onOpen: function (u) { location.hash = "#/unit/" + u.id; },
+        onAdd: function () { editUnit(null, gradeId); },
+        onEdit: function (u) { editUnit(u, gradeId); },
+        onDelete: function (u) {
+          deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGrade(gradeId); });
+        }
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+  function editUnit(u, gradeId) {
+    modal({
+      title: u ? "تعديل الوحدة" : "إضافة وحدة",
+      fields: [
+        { key: "title", label: "عنوان الوحدة", value: u ? u.title : "", placeholder: "مثال: الوحدة الأولى: المادة وتركيبها" },
+        { key: "description", label: "وصف قصير (اختياري)", type: "textarea", value: u ? u.description : "" },
+        { key: "published", label: "ظاهرة للطلبة", type: "checkbox", value: u ? u.is_published !== false : true }
+      ],
+      onSubmit: function (v, close) {
+        if (!v.title) { toast("اكتب عنوان الوحدة"); return; }
+        var row = { title: v.title, description: v.description || null, is_published: !!v.published };
+        var p = u ? API.update("units", u.id, row)
+          : API.listUnits(gradeId).then(function (list) { return API.create("units", Object.assign({ grade_id: gradeId, position: nextPos(list) }, row)); });
+        return p.then(function () { close(); toast("تم"); screenGrade(gradeId); });
+      }
+    });
+  }
+
+  /* ---------------- الدروس ---------------- */
+  function screenUnit(unitId) {
+    API.getUnit(unitId).then(function (unit) {
+      if (!unit) { location.hash = "#/stages"; return; }
+      drill({
+        title: unit.title, sub: "الدروس", back: "#/grade/" + unit.grade_id, heading: "دروس الوحدة", addLabel: "درس",
+        load: function () { return API.listLessons(unitId); },
+        empty: "ضيف أول درس في الوحدة دي.",
+        row: function (l, i) {
+          var src = l.video_source === "upload" && l.video_path ? "فيديو مرفوع"
+            : (l.youtube_url ? "فيديو يوتيوب" : "من غير فيديو");
+          return { title: (i + 1) + ". " + l.title, sub: src, badge: l.is_published === false ? '<span class="pill warn">مخفي</span>' : "" };
+        },
+        onOpen: function (l) { location.hash = "#/lesson/" + l.id; },
+        onAdd: function () { addLesson(unitId); },
+        onEdit: function (l) { location.hash = "#/lesson/" + l.id; },
+        onDelete: function (l) {
+          deleteRow("lessons", l.id, "الدرس «" + l.title + "» هيتشال معاه ملفاته وامتحانه. متأكد؟", function () { screenUnit(unitId); });
+        }
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+  function addLesson(unitId) {
+    modal({
+      title: "إضافة درس",
+      fields: [{ key: "title", label: "عنوان الدرس", value: "", placeholder: "مثال: المادة وخواصها" }],
+      onSubmit: function (v, close) {
+        if (!v.title) { toast("اكتب عنوان الدرس"); return; }
+        return API.listLessons(unitId).then(function (list) {
+          return API.create("lessons", {
+            unit_id: unitId, title: v.title, description: null,
+            video_source: "youtube", youtube_url: null, video_path: null,
+            is_published: true, position: nextPos(list)
+          });
+        }).then(function (row) {
+          close();
+          toast("تمت الإضافة — كمّل بيانات الدرس");
+          location.hash = "#/lesson/" + row.id;
+        });
+      }
+    });
+  }
+
+  /* ---------------- محرر الدرس ---------------- */
+  function screenLesson(lessonId) {
+    view.innerHTML = loadingHtml();
+    Promise.all([API.getLesson(lessonId), API.listFiles(lessonId), API.getQuiz(lessonId)]).then(function (r) {
+      var l = r[0], files = r[1], quiz = r[2];
+      if (!l) { view.innerHTML = '<div class="error-box">الدرس مش موجود</div>'; return; }
+      setTop(l.title, "تعديل الدرس", "#/unit/" + l.unit_id);
+      var src = l.video_source || "youtube";
+      var html = '<div class="section" style="padding-top:16px">';
+
+      /* بيانات الدرس */
+      html += '<div class="form-card" style="margin-bottom:16px">' +
+        '<div class="field"><label>عنوان الدرس</label><input type="text" id="lTitle" value="' + esc(l.title) + '"></div>' +
+        '<div class="field"><label>شرح مختصر</label><textarea id="lDesc" placeholder="سطرين عن الدرس">' + esc(l.description || "") + "</textarea></div>" +
+        '<div class="field"><label>الفيديو</label><select id="lSrc">' +
+        '<option value="youtube"' + (src === "youtube" ? " selected" : "") + ">رابط يوتيوب</option>" +
+        '<option value="upload"' + (src === "upload" ? " selected" : "") + ">فيديو مرفوع</option>" +
+        '<option value="none"' + (src === "none" ? " selected" : "") + ">من غير فيديو</option>" +
+        "</select></div>" +
+        '<div id="ytBox" class="field"' + (src === "youtube" ? "" : ' style="display:none"') + ">" +
+        '<label>رابط الفيديو على يوتيوب</label>' +
+        '<input type="text" id="lYt" value="' + esc(l.youtube_url || "") + '" placeholder="https://youtu.be/...">' +
+        '<div class="hint">الصق أي شكل من رابط يوتيوب وهيتحوّل تلقائي لصفحة تشغيل.</div></div>' +
+        '<div id="upBox"' + (src === "upload" ? "" : ' style="display:none"') + ">" +
+        '<div class="up-box"><input type="file" id="vidFile" accept="video/mp4,video/webm,video/quicktime">' +
+        '<label for="vidFile"><span class="ic">' + icon("video", 22) + "</span>ارفع فيديو من الموبايل</label>" +
+        '<div class="hint" style="margin-top:6px">أقصى حجم 50 ميجا · للفيديوهات الطويلة الأفضل يوتيوب</div></div>' +
+        (l.video_path ? '<div class="upload-preview">الفيديو الحالي مرفوع ✓</div>' : "") +
+        "</div>" +
+        '<div class="switch"><input type="checkbox" id="lPub"' + (l.is_published !== false ? " checked" : "") + ">" +
+        '<label for="lPub">الدرس ظاهر للطلبة</label></div>' +
+        '<button class="btn btn-primary btn-block" id="saveLesson" style="margin-top:14px">حفظ بيانات الدرس</button>' +
+        "</div>";
+
+      /* الملفات */
+      html += '<div class="sec-head" style="padding:0 0 10px"><h2>ملفات PDF</h2></div>';
+      html += '<div class="list" id="fileList">';
+      if (!files.length) html += '<div class="empty" style="padding:20px">مفيش ملفات. ارفع مذكرة أو تدريبات.</div>';
+      files.forEach(function (f, i) {
+        html += '<div class="file-row"><div class="ico">PDF</div><div class="body"><b>' + esc(f.title) + "</b><span>" +
+          (f.size_bytes ? E.fmtSize(f.size_bytes) : "ملف") + "</span></div>" +
+          '<button class="mini" data-fedit="' + i + '" aria-label="تعديل">' + icon("pen", 15) + "</button>" +
+          '<button class="mini danger" data-fdel="' + i + '" aria-label="حذف">' + icon("trash", 15) + "</button></div>";
+      });
+      html += "</div>";
+      html += '<div class="up-box" style="margin-top:10px"><input type="file" id="pdfFile" accept="application/pdf">' +
+        '<label for="pdfFile"><span class="ic">' + icon("upload", 22) + "</span>ارفع ملف PDF</label>" +
+        '<div class="hint" style="margin-top:6px">أقصى حجم 50 ميجا للملف</div></div>';
+
+      /* الامتحان */
+      html += '<div class="sec-head" style="padding:22px 0 10px"><h2>امتحان الدرس</h2>' +
+        (quiz ? '<button class="mini" id="editQuizTitle" aria-label="تعديل">' + icon("pen", 15) + '</button><button class="mini danger" id="delQuiz" aria-label="حذف">' + icon("trash", 15) + "</button>" : "") +
+        "</div>";
+      if (!quiz) {
+        html += '<div class="empty" style="padding:22px">مفيش امتحان على الدرس ده.<br><br>' +
+          '<button class="btn btn-accent btn-sm" id="newQuiz">+ أنشئ امتحان</button></div>';
+      } else {
+        html += '<div class="list" id="qList">';
+        html += '<div class="quiz-card" style="margin:0 0 10px"><h3>' + icon("quiz", 19) + " " + esc(quiz.title || "امتحان قصير") + "</h3>" +
+          '<p id="qCount">جاري تحميل الأسئلة…</p></div>';
+        html += "</div>";
+        html += '<button class="btn btn-primary btn-block" id="addQ" style="margin-top:10px">+ إضافة سؤال</button>';
+      }
+      html += '<div class="foot" style="margin-top:22px">التعديلات بتظهر على الموقع فورًا بعد الحفظ.</div>';
+      html += "</div>";
+      view.innerHTML = html;
+
+      /* ربط الأحداث */
+      var srcSel = document.getElementById("lSrc");
+      srcSel.onchange = function () {
+        document.getElementById("ytBox").style.display = srcSel.value === "youtube" ? "" : "none";
+        document.getElementById("upBox").style.display = srcSel.value === "upload" ? "" : "none";
+      };
+      document.getElementById("saveLesson").onclick = function () {
+        var btn = this;
+        btn.disabled = true;
+        API.update("lessons", l.id, {
+          title: document.getElementById("lTitle").value.trim() || l.title,
+          description: document.getElementById("lDesc").value.trim() || null,
+          video_source: srcSel.value,
+          youtube_url: document.getElementById("lYt").value.trim() || null,
+          is_published: document.getElementById("lPub").checked
+        }).then(function () {
+          toast("تم حفظ الدرس");
+          screenLesson(l.id);
+        }).catch(function (e) {
+          btn.disabled = false;
+          toast("مشكلة: " + errMsg(e));
+        });
+      };
+
+      var vidFile = document.getElementById("vidFile");
+      vidFile.onchange = function () {
+        var f = vidFile.files && vidFile.files[0];
+        if (!f) return;
+        if (f.size > 50 * 1024 * 1024) { toast("الملف أكبر من 50 ميجا — ارفعه على يوتيوب"); return; }
+        toast("جاري رفع الفيديو…");
+        API.upload(f, "videos").then(function (path) {
+          return API.update("lessons", l.id, { video_source: "upload", video_path: path });
+        }).then(function () {
+          toast("تم رفع الفيديو");
+          screenLesson(l.id);
+        }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+
+      var pdfFile = document.getElementById("pdfFile");
+      pdfFile.onchange = function () {
+        var f = pdfFile.files && pdfFile.files[0];
+        if (!f) return;
+        if (f.size > 50 * 1024 * 1024) { toast("الملف أكبر من 50 ميجا"); return; }
+        toast("جاري رفع الملف…");
+        API.upload(f, "pdfs").then(function (path) {
+          return API.create("lesson_files", {
+            lesson_id: l.id,
+            title: f.name.replace(/\.pdf$/i, ""),
+            storage_path: path,
+            size_bytes: f.size,
+            position: files.length + 1
+          });
+        }).then(function () {
+          toast("تم رفع الملف");
+          screenLesson(l.id);
+        }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+      view.querySelectorAll("[data-fedit]").forEach(function (el) {
+        el.onclick = function () {
+          var f = files[+el.getAttribute("data-fedit")];
+          modal({
+            title: "اسم الملف",
+            fields: [{ key: "title", label: "اسم الملف اللي هيظهر للطالب", value: f.title }],
+            onSubmit: function (v, close) {
+              if (!v.title) { toast("اكتب اسم"); return; }
+              return API.update("lesson_files", f.id, { title: v.title })
+                .then(function () { close(); screenLesson(l.id); });
+            }
+          });
+        };
+      });
+      view.querySelectorAll("[data-fdel]").forEach(function (el) {
+        el.onclick = function () {
+          var f = files[+el.getAttribute("data-fdel")];
+          if (!confirm("تحذف الملف «" + f.title + "»؟")) return;
+          API.remove("lesson_files", f.id).then(function () {
+            return API.deleteStorage(f.storage_path);
+          }).then(function () { toast("تم الحذف"); screenLesson(l.id); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      });
+
+      if (!quiz) {
+        document.getElementById("newQuiz").onclick = function () {
+          API.create("quizzes", { lesson_id: l.id, title: "امتحان " + l.title, is_published: true })
+            .then(function () { toast("تم إنشاء الامتحان"); screenLesson(l.id); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      } else {
+        document.getElementById("editQuizTitle").onclick = function () {
+          modal({
+            title: "عنوان الامتحان",
+            fields: [{ key: "title", label: "العنوان", value: quiz.title || "" }],
+            onSubmit: function (v, close) {
+              return API.update("quizzes", quiz.id, { title: v.title || "امتحان قصير" })
+                .then(function () { close(); screenLesson(l.id); });
+            }
+          });
+        };
+        document.getElementById("delQuiz").onclick = function () {
+          if (!confirm("تحذف الامتحان بكل أسئلته؟")) return;
+          API.remove("quizzes", quiz.id).then(function () { toast("تم الحذف"); screenLesson(l.id); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+        API.getQuestions(quiz.id).then(function (questions) {
+          var box = document.getElementById("qList");
+          if (!box) return;
+          var cnt = document.getElementById("qCount");
+          if (cnt) cnt.textContent = questions.length ? questions.length + " أسئلة · التصحيح فوري" : "لسه مفيش أسئلة";
+          var list = "";
+          questions.forEach(function (q, i) {
+            list += '<div class="q-row"><div class="n">' + (i + 1) + "</div>" +
+              '<div class="body"><b>' + esc(q.question_text) + "</b><span>الصح: " +
+              esc((q.options || [])[q.correct_index] || "—") + "</span></div>" +
+              '<button class="mini" data-qedit="' + i + '" aria-label="تعديل">' + icon("pen", 15) + "</button>" +
+              '<button class="mini danger" data-qdel="' + i + '" aria-label="حذف">' + icon("trash", 15) + "</button></div>";
+          });
+          box.insertAdjacentHTML("beforeend", list);
+          box.querySelectorAll("[data-qedit]").forEach(function (el) {
+            el.onclick = function () { editQuestion(quiz.id, questions[+el.getAttribute("data-qedit")], l.id); };
+          });
+          box.querySelectorAll("[data-qdel]").forEach(function (el) {
+            el.onclick = function () {
+              var q = questions[+el.getAttribute("data-qdel")];
+              if (!confirm("تحذف السؤال ده؟")) return;
+              API.remove("questions", q.id).then(function () { screenLesson(l.id); })
+                .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+            };
+          });
+        });
+        document.getElementById("addQ").onclick = function () { editQuestion(quiz.id, null, l.id); };
+      }
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  function editQuestion(quizId, q, lessonId) {
+    var opts = q && Array.isArray(q.options) ? q.options : [];
+    modal({
+      title: q ? "تعديل السؤال" : "إضافة سؤال",
+      fields: [
+        { key: "text", label: "نص السؤال", type: "textarea", value: q ? q.question_text : "" },
+        { key: "o0", label: "الاختيار الأول", value: opts[0] || "" },
+        { key: "o1", label: "الاختيار الثاني", value: opts[1] || "" },
+        { key: "o2", label: "الاختيار الثالث", value: opts[2] || "" },
+        { key: "o3", label: "الاختيار الرابع (اختياري)", value: opts[3] || "" },
+        {
+          key: "correct", label: "الإجابة الصح", type: "select", value: String(q ? q.correct_index : 0),
+          options: [{ v: "0", t: "الاختيار الأول" }, { v: "1", t: "الاختيار الثاني" }, { v: "2", t: "الاختيار الثالث" }, { v: "3", t: "الاختيار الرابع" }]
+        }
+      ],
+      onSubmit: function (v, close) {
+        if (!v.text) { toast("اكتب نص السؤال"); return; }
+        var options = [v.o0, v.o1, v.o2, v.o3].filter(function (x) { return x && x.length; });
+        if (options.length < 2) { toast("لازم اختيارين على الأقل"); return; }
+        var ci = Number(v.correct);
+        if (ci >= options.length) { toast("الإجابة الصح لازم تكون اختيار مكتوب"); return; }
+        var row = { question_text: v.text, options: options, correct_index: ci };
+        var p = q ? API.update("questions", q.id, row)
+          : API.getQuestions(quizId).then(function (list) {
+            return API.create("questions", Object.assign({ quiz_id: quizId, position: nextPos(list) }, row));
+          });
+        return p.then(function () { close(); toast("تم الحفظ"); screenLesson(lessonId); });
+      }
+    });
+  }
+
+  /* ---------------- الإعدادات ---------------- */
+  function screenSettings() {
+    setTop("إعدادات الصفحة", "بيانات المدرس", "#/");
+    view.innerHTML = loadingHtml();
+    API.getSettings().then(function (s) {
+      settings = s;
+      var photo = s.photo_path ? E.publicUrl(s.photo_path) : "";
+      var html = '<div class="section" style="padding-top:16px"><div class="form-card">' +
+        '<div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">' +
+        (photo ? '<img class="avatar" src="' + esc(photo) + '" alt="">' : '<div class="avatar">' + esc(String(s.teacher_name || "ع").replace(/^[\u0600-\u06FF]{1,3}\.\s*/, "").trim().charAt(0) || "ع") + "</div>") +
+        '<div><b style="font-size:15px">' + esc(s.teacher_name || "") + "</b><div class=\"small muted\">" + esc(s.headline || "") + "</div></div></div>" +
+        '<div class="up-box" style="margin-bottom:16px"><input type="file" id="photoFile" accept="image/*">' +
+        '<label for="photoFile"><span class="ic">' + icon("image", 22) + "</span>تغيير الصورة</label></div>" +
+        '<div class="field"><label>اسم المنصة</label><input type="text" id="sSite" value="' + esc(s.site_title || "") + '">' +
+        '<div class="hint">بيظهر في الشريط العلوي وفي عنوان الصفحة.</div></div>' +
+        '<div class="field"><label>الاسم</label><input type="text" id="sName" value="' + esc(s.teacher_name || "") + '"></div>' +
+        '<div class="field"><label>التعريف (تحت الاسم)</label><input type="text" id="sHead" value="' + esc(s.headline || "") + '"></div>' +
+        '<div class="field"><label>العلامة المائية على الملفات</label><input type="text" id="sMark" value="' + esc(s.watermark_text || "") + '">' +
+        '<div class="hint">بتظهر لغير الطلبة. الطالب بتظهرله علامة باسمه وكوده تلقائيًا.</div></div>' +
+        '<div class="field"><label>نبذة قصيرة</label><textarea id="sBio">' + esc(s.bio || "") + "</textarea></div>" +
+        '<div class="field-row"><div class="field"><label>موبايل</label><input type="tel" id="sPhone" value="' + esc(s.phone || "") + '"></div>' +
+        '<div class="field"><label>واتساب</label><input type="tel" id="sWa" value="' + esc(s.whatsapp || "") + '"></div></div>' +
+        '<div class="divider"></div>' +
+        '<div class="field"><label>رقم استلام الدفع</label><input type="text" id="sPay" dir="ltr" value="' + esc(s.payment_number || "") + '" placeholder="01012345678">' +
+        '<div class="hint">الرقم اللي بيظهر للطالب في صفحة الاشتراك.</div></div>' +
+        '<div class="field"><label>طرق الدفع</label><input type="text" id="sMethods" value="' + esc(s.payment_methods || "فودافون كاش · إنستاباي") + '"></div>' +
+        '<div class="field"><label>ملاحظة للطالب في صفحة الاشتراك (اختياري)</label><textarea id="sSubNote" placeholder="مثال: سعر الاشتراك الشهري ١٠٠ جنيه">' + esc(s.subscribe_note || "") + "</textarea></div>" +
+        '<button class="btn btn-primary btn-block" id="saveSettings">حفظ الإعدادات</button>' +
+        "</div></div>";
+      view.innerHTML = html;
+      document.getElementById("saveSettings").onclick = function () {
+        var btn = this;
+        btn.disabled = true;
+        API.saveSettings({
+          site_title: document.getElementById("sSite").value.trim() || "منصة التميز في العلوم",
+          watermark_text: document.getElementById("sMark").value.trim() || null,
+          teacher_name: document.getElementById("sName").value.trim() || "د. عبد الرحمن مجاهد",
+          headline: document.getElementById("sHead").value.trim(),
+          bio: document.getElementById("sBio").value.trim(),
+          phone: document.getElementById("sPhone").value.trim() || null,
+          whatsapp: document.getElementById("sWa").value.trim() || null,
+          payment_number: document.getElementById("sPay").value.trim() || null,
+          payment_methods: document.getElementById("sMethods").value.trim() || null,
+          subscribe_note: document.getElementById("sSubNote").value.trim() || null
+        }).then(function () { toast("تم الحفظ"); btn.disabled = false; screenSettings(); })
+          .catch(function (e) { btn.disabled = false; toast("مشكلة: " + errMsg(e)); });
+      };
+      document.getElementById("photoFile").onchange = function () {
+        var f = this.files && this.files[0];
+        if (!f) return;
+        toast("جاري رفع الصورة…");
+        API.upload(f, "photos").then(function (path) {
+          return API.saveSettings({ photo_path: path });
+        }).then(function () { toast("تم"); screenSettings(); })
+          .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  /* ---------------- الدخول ---------------- */
+  function screenLogin() {
+    topbar.innerHTML = "";
+    view.innerHTML = '<div class="login-wrap"><div class="login-card">' +
+      '<div class="logo-lg">' + icon("flask", 26) + "</div>" +
+      "<h1>لوحة تحكم المدرس</h1>" +
+      '<p class="sub">ادخل بالبريد وكلمة السر اللي عملتهم في Supabase</p>' +
+      '<div class="field"><label>البريد الإلكتروني</label><input type="text" id="email" inputmode="email" autocomplete="username"></div>' +
+      '<div class="field"><label>كلمة السر</label><input type="password" id="pass" autocomplete="current-password"></div>' +
+      '<button class="btn btn-primary btn-block" id="loginBtn">دخول</button>' +
+      '<p class="small muted center" style="margin-top:14px">الطلبة مش محتاجين دخول — الموقع مفتوح للقراءة.</p>' +
+      "</div></div>";
+    document.getElementById("loginBtn").onclick = function () {
+      var btn = this;
+      var email = document.getElementById("email").value.trim();
+      var pass = document.getElementById("pass").value;
+      if (!email || !pass) { toast("اكتب البريد وكلمة السر"); return; }
+      btn.disabled = true;
+      btn.textContent = "جاري الدخول…";
+      E.login(email, pass).then(function () {
+        return API.whoami();
+      }).then(function (me) {
+        if (!me || me.kind !== "teacher") {
+          E.logout();
+          btn.disabled = false;
+          btn.textContent = "دخول";
+          toast("الإيميل ده مش إيميل المدرس");
+          return;
+        }
+        start();
+      }).catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = "دخول";
+        toast("الدخول فشل: " + (e.message || "تأكد من البيانات"));
+      });
+    };
+  }
+
+  /* ---------------- الطلبة ---------------- */
+  var studentFilter = "all";
+
+  function studentStatus(st) {
+    if (!st || st.is_active === false) return "suspended";
+    if ((st.kind || "present") !== "paid") return "active";
+    if (!st.expires_at) return "pending";
+    return new Date(st.expires_at).getTime() > Date.now() ? "active" : "expired";
+  }
+  function statusPill(st) {
+    var s = studentStatus(st);
+    if (s === "active") return '<span class="pill okp">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span>";
+    if (s === "expired") return '<span class="pill bad">منتهي</span>';
+    if (s === "pending") return '<span class="pill warn">مستني تفعيل</span>';
+    return '<span class="pill bad">موقوف</span>';
+  }
+  function fmtDate(iso) {
+    if (!iso) return "—";
+    try { return new Date(iso).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" }); }
+    catch (e) { return String(iso).slice(0, 10); }
+  }
+  function daysLeft(iso) {
+    if (!iso) return null;
+    return Math.ceil((new Date(iso).getTime() - Date.now()) / 864e5);
+  }
+  function timeAgo(iso) {
+    var d = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (!isFinite(d) || d < 0) d = 0;
+    if (d < 90) return "الآن";
+    if (d < 3600) return "من " + Math.round(d / 60) + " دقيقة";
+    if (d < 86400) return "من " + Math.round(d / 3600) + " ساعة";
+    if (d < 172800) return "امبارح";
+    if (d < 604800) return "من " + Math.round(d / 86400) + " يوم";
+    return fmtDate(iso);
+  }
+  function copyText(t) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t);
+        toast("اتنسخ");
+        return;
+      }
+    } catch (e) {}
+    toast("الكود: " + t);
+  }
+  function showCodesModal(title, info) {
+    var html = "";
+    if (info.code) html += '<div class="code-box"><span class="small muted">كود الطالب</span><code>' + esc(E.fmtCode(info.code)) +
+      '</code><button class="mini" data-copy="' + esc(info.code) + '">' + icon("copy", 14) + "</button></div>";
+    if (info.pin) html += '<div class="code-box"><span class="small muted">الرقم السري</span><code>' + esc(info.pin) +
+      '</code><button class="mini" data-copy="' + esc(info.pin) + '">' + icon("copy", 14) + "</button></div>";
+    if (info.parent_code) html += '<div class="code-box"><span class="small muted">كود ولي الأمر</span><code>' + esc(E.fmtCode(info.parent_code)) +
+      '</code><button class="mini" data-copy="' + esc(info.parent_code) + '">' + icon("copy", 14) + "</button></div>";
+    if (info.expires_at) html += '<div class="kv"><span class="k">مفعّل لحد</span><span class="v">' + esc(fmtDate(info.expires_at)) + "</span></div>";
+    var back = document.createElement("div");
+    back.className = "modal-backdrop";
+    back.innerHTML = '<div class="modal"><h3>' + esc(title) + "</h3>" + html +
+      '<div class="hint" style="margin-top:12px">ابعت الأكواد دي للطالب. الرقم السري مش هيظهر تاني — لو ضاع اعمل «إعادة تعيين».</div>' +
+      '<div class="form-actions"><button class="btn btn-primary" id="codesOk">تم</button></div></div>';
+    document.body.appendChild(back);
+    back.querySelector("#codesOk").onclick = function () { back.remove(); };
+    back.addEventListener("click", function (e) { if (e.target === back) back.remove(); });
+    back.querySelectorAll("[data-copy]").forEach(function (b) {
+      b.onclick = function () { copyText(b.getAttribute("data-copy")); };
+    });
+  }
+
+  function screenStudents() {
+    setTop("الطلبة", "الحسابات والاشتراكات", "#/");
+    view.innerHTML = loadingHtml();
+    Promise.all([API.listStudents(), API.listGrades(), API.listRequests()]).then(function (r) {
+      var students = r[0] || [], grades = r[1] || [], reqs = r[2] || [];
+      var gmap = {};
+      grades.forEach(function (g) { gmap[g.id] = g.name; });
+      var pending = reqs.filter(function (x) { return x.status === "pending"; }).length;
+
+      var filters = [
+        { k: "all", t: "الكل" },
+        { k: "present", t: "حضوري" },
+        { k: "paid", t: "مدفوع" },
+        { k: "expired", t: "منتهي" },
+        { k: "req", t: "طلبات" + (pending ? " (" + pending + ")" : "") }
+      ];
+      var html = '<div class="sec-head"><h2>الطلبة</h2><button class="btn btn-primary btn-sm" id="addStudent">+ طالب</button></div>';
+      html += '<div class="chips">' + filters.map(function (f) {
+        return '<button class="chip' + (studentFilter === f.k ? " on" : "") + '" data-f="' + f.k + '">' + esc(f.t) + "</button>";
+      }).join("") + "</div>";
+
+      if (studentFilter === "req") {
+        html += '<div class="section"><div class="list" id="reqList"></div></div>';
+      } else {
+        var list = students.filter(function (s) {
+          if (studentFilter === "all") return true;
+          if (studentFilter === "present") return (s.kind || "present") === "present";
+          if (studentFilter === "paid") return s.kind === "paid";
+          if (studentFilter === "expired") return studentStatus(s) === "expired";
+          return true;
+        });
+        html += '<div class="section"><div class="list">';
+        if (!list.length) html += '<div class="empty"><span class="e-ico">' + icon("users", 26) + "</span>لسه مفيش طلبة هنا.</div>";
+        list.forEach(function (s) {
+          html += '<div class="manage-row"><div class="body" data-open="' + esc(s.id) + '">' +
+            "<b>" + esc(s.full_name) + "</b><span>" + esc(gmap[s.grade_id] || "بدون صف") + " · كود " + esc(E.fmtCode(s.code)) + "</span></div>" +
+            statusPill(s) + "</div>";
+        });
+        html += "</div></div>";
+      }
+      view.innerHTML = html;
+
+      view.querySelectorAll("[data-f]").forEach(function (b) {
+        b.onclick = function () { studentFilter = b.getAttribute("data-f"); screenStudents(); };
+      });
+      var onChip = view.querySelector(".chip.on");
+      if (onChip && onChip.scrollIntoView) {
+        try { onChip.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) {}
+      }
+      view.querySelectorAll("[data-open]").forEach(function (b) {
+        b.onclick = function () { location.hash = "#/student/" + b.getAttribute("data-open"); };
+      });
+      document.getElementById("addStudent").onclick = function () {
+        modal({
+          title: "إضافة طالب",
+          fields: [
+            { key: "name", label: "اسم الطالب", value: "" },
+            { key: "kind", label: "النوع", type: "select", value: "present", options: [{ v: "present", t: "حضوري (كود مجاني)" }, { v: "paid", t: "مدفوع (شهر مبدئي)" }] },
+            { key: "grade", label: "الصف", type: "select", value: (grades[0] || {}).id, options: grades.map(function (g) { return { v: g.id, t: g.name }; }) },
+            { key: "phone", label: "موبايل (اختياري)", value: "" },
+            { key: "parent", label: "اسم ولي الأمر (اختياري)", value: "" }
+          ],
+          onSubmit: function (v, close) {
+            if (!v.name) { toast("اكتب اسم الطالب"); return; }
+            return API.createStudent({ full_name: v.name, grade_id: v.grade, phone: v.phone, parent_name: v.parent, kind: v.kind })
+              .then(function (res) {
+                close();
+                showCodesModal("تم إنشاء الحساب", res);
+                screenStudents();
+              });
+          }
+        });
+      };
+      if (studentFilter === "req") renderRequestsInto(document.getElementById("reqList"), reqs);
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  function renderRequestsInto(box, reqs) {
+    if (!box) return;
+    var pending = reqs.filter(function (x) { return x.status === "pending"; });
+    if (!pending.length) {
+      box.innerHTML = '<div class="empty"><span class="e-ico">' + icon("inbox", 26) + "</span>مفيش طلبات مستنية.</div>";
+      return;
+    }
+    box.innerHTML = pending.map(function (r, i) {
+      return '<div class="form-card" style="padding:14px;margin-bottom:10px">' +
+        '<div style="display:flex;align-items:center;gap:8px"><b style="font-size:14.5px">' + esc(r.full_name) + "</b>" +
+        '<span class="pill warn" style="margin-inline-start:auto">مستني تفعيل</span></div>' +
+        '<div class="small muted" style="margin-top:6px">' + esc(r.phone || "بدون رقم") + " · " +
+        esc(r.method === "instapay" ? "إنستاباي" : r.method === "vodafone" ? "فودافون كاش" : "طريقة تانية") +
+        (r.reference ? " · " + esc(r.reference) : "") + " · " + esc(timeAgo(r.created_at)) + "</div>" +
+        (r.proof_path ? '<button class="btn btn-ghost btn-sm" style="margin-top:8px" data-proof="' + i + '">عرض إثبات التحويل</button>' : "") +
+        '<div class="form-actions" style="margin-top:10px">' +
+        '<button class="btn btn-primary btn-sm" data-ok="' + i + '">تفعيل</button>' +
+        '<button class="btn btn-ghost btn-sm" data-no="' + i + '">رفض</button>' +
+        "</div></div>";
+    }).join("");
+
+    box.querySelectorAll("[data-ok]").forEach(function (b) {
+      b.onclick = function () {
+        var r = pending[+b.getAttribute("data-ok")];
+        modal({
+          title: "تفعيل اشتراك — " + r.full_name,
+          fields: [{
+            key: "days", label: "المدة", type: "select", value: "30",
+            options: [{ v: "30", t: "شهر" }, { v: "90", t: "3 شهور" }, { v: "180", t: "6 شهور" }, { v: "365", t: "سنة" }]
+          }],
+          onSubmit: function (v, close) {
+            return API.approveRequest(r.id, Number(v.days)).then(function (res) {
+              close();
+              showCodesModal("تم التفعيل", res);
+              screenStudents();
+            });
+          }
+        });
+      };
+    });
+    box.querySelectorAll("[data-no]").forEach(function (b) {
+      b.onclick = function () {
+        var r = pending[+b.getAttribute("data-no")];
+        if (!confirm("ترفض طلب " + r.full_name + "؟")) return;
+        API.rejectRequest(r.id, null).then(function () { toast("تم الرفض"); screenStudents(); })
+          .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+    });
+    box.querySelectorAll("[data-proof]").forEach(function (b) {
+      b.onclick = function () {
+        var r = pending[+b.getAttribute("data-proof")];
+        API.fileUrl(r.proof_path).then(function (u) { if (u) window.open(u, "_blank"); })
+          .catch(function () { toast("تعذّر فتح الصورة"); });
+      };
+    });
+  }
+
+  function screenStudent(id) {
+    setTop("بيانات الطالب", "الحساب والاشتراك", "#/students");
+    view.innerHTML = loadingHtml();
+    Promise.all([API.listStudents(), API.listViews(id), API.listAttempts(id), API.listGrades()]).then(function (r) {
+      var st = (r[0] || []).filter(function (x) { return x.id === id; })[0];
+      var views = r[1] || [], attempts = r[2] || [], grades = r[3] || [];
+      if (!st) { view.innerHTML = '<div class="error-box">الطالب مش موجود</div>'; return; }
+      var g = grades.filter(function (x) { return x.id === st.grade_id; })[0];
+      var stt = studentStatus(st);
+      var d = daysLeft(st.expires_at);
+
+      return API.listUnits(st.grade_id).then(function (units) {
+        return API.listLessonsForUnits((units || []).map(function (u) { return u.id; }));
+      }).then(function (lessons) {
+        var titles = {};
+        (lessons || []).forEach(function (l) { titles[l.id] = l.title; });
+
+        var html = '<div class="section" style="padding-top:16px">' +
+          '<div class="form-card"><div style="display:flex;align-items:center;gap:12px">' +
+          '<div class="avatar" style="width:52px;height:52px;border-radius:16px;font-size:19px">' + esc(String(st.full_name).charAt(0)) + "</div>" +
+          "<div><b style=\"font-size:16px\">" + esc(st.full_name) + "</b>" +
+          '<div class="small muted">' + esc(g ? g.name : "بدون صف") + "</div></div>" +
+          '<div style="margin-inline-start:auto">' + statusPill(st) + "</div></div>" +
+          '<div class="kv" style="margin-top:12px"><span class="k">الموبايل</span><span class="v" dir="ltr">' + esc(st.phone || "—") + "</span></div>" +
+          '<div class="kv"><span class="k">ولي الأمر</span><span class="v">' + esc(st.parent_name || "—") + "</span></div>" +
+          '<div class="kv"><span class="k">النوع</span><span class="v">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span></div>" +
+          '<div class="kv"><span class="k">ينتهي في</span><span class="v">' + ((st.kind || "present") === "paid" ? esc(fmtDate(st.expires_at)) + (d !== null ? " (" + (d > 0 ? "باقي " + d + " يوم" : "منتهي") + ")" : "") : "دائم") + "</span></div>" +
+          "</div></div>";
+
+        html += '<div class="sec-head" style="padding:18px 16px 10px"><h2>الأكواد</h2></div>' +
+          '<div class="section"><div class="form-card">' +
+          '<div class="code-box"><span class="small muted">كود الطالب</span><code>' + esc(E.fmtCode(st.code)) + '</code><button class="mini" data-copy="' + esc(st.code) + '">' + icon("copy", 14) + "</button></div>" +
+          '<div class="code-box"><span class="small muted">كود ولي الأمر</span><code>' + esc(E.fmtCode(st.parent_code)) + '</code><button class="mini" data-copy="' + esc(st.parent_code) + '">' + icon("copy", 14) + "</button></div>" +
+          '<div class="form-actions" style="margin-top:12px"><button class="btn btn-ghost btn-sm" id="resetPin">إعادة تعيين الرقم السري</button>' +
+          '<button class="btn btn-ghost btn-sm" id="clearSess">قفل الأجهزة</button></div>' +
+          "</div></div>";
+
+        html += '<div class="sec-head" style="padding:18px 16px 10px"><h2>الاشتراك</h2></div>' +
+          '<div class="section"><div class="form-card">' +
+          '<div class="small muted" style="margin-bottom:10px">التفعيل بيمدّد من آخر تاريخ (مش من النهاردة) لو لسه مفعّل.</div>' +
+          '<div class="grid-2">' +
+          '<button class="btn btn-primary btn-sm" data-sub="30">شهر</button>' +
+          '<button class="btn btn-primary btn-sm" data-sub="90">3 شهور</button>' +
+          '<button class="btn btn-primary btn-sm" data-sub="180">6 شهور</button>' +
+          '<button class="btn btn-primary btn-sm" data-sub="365">سنة</button>' +
+          "</div>" +
+          '<button class="btn btn-ghost btn-block btn-sm" id="makePresent" style="margin-top:10px">تحويله لحضوري (دائم)</button>' +
+          "</div></div>";
+
+        html += '<div class="sec-head" style="padding:18px 16px 10px"><h2>النشاط</h2></div>' +
+          '<div class="section"><div class="list">';
+        if (!views.length && !attempts.length) {
+          html += '<div class="empty"><span class="e-ico">' + icon("eye", 26) + "</span>لسه مفتحش أي درس.</div>";
+        }
+        E.groupViews(views).slice(0, 6).forEach(function (g) {
+          html += '<div class="file-row"><div class="ico" style="background:#e6f6f2;color:#0f766e">' + icon("book", 16) + "</div>" +
+            '<div class="body"><b>' + esc(titles[g.lesson_id] || "درس") + "</b><span>آخر مرة " + esc(timeAgo(g.last)) +
+            (g.count > 1 ? " · فتحه " + g.count + " مرات" : "") + "</span></div></div>";
+        });
+        attempts.slice(0, 6).forEach(function (a) {
+          var pct = a.total ? Math.round(a.correct / a.total * 100) : 0;
+          var col = pct >= 75 ? "var(--ok)" : pct >= 50 ? "var(--accent)" : "var(--danger)";
+          html += '<div class="file-row"><div class="ico" style="background:#f1f5f9;color:' + col + ';font-size:12px;font-weight:800">' + pct + "%</div>" +
+            '<div class="body"><b>' + esc(titles[a.lesson_id] || "امتحان") + "</b><span>" + a.correct + " من " + a.total + " · " + esc(timeAgo(a.created_at)) + "</span></div></div>";
+        });
+        html += "</div></div>";
+
+        html += '<div class="section" style="margin-top:22px"><button class="btn btn-danger btn-block btn-sm" id="delStudent">حذف الطالب</button></div>';
+        view.innerHTML = html;
+
+        view.querySelectorAll("[data-copy]").forEach(function (b) {
+          b.onclick = function () { copyText(b.getAttribute("data-copy")); };
+        });
+        view.querySelectorAll("[data-sub]").forEach(function (b) {
+          b.onclick = function () {
+            var days = Number(b.getAttribute("data-sub"));
+            API.setSubscription(id, "paid", days).then(function (res) {
+              toast("اتفعّل لحد " + fmtDate(res.expires_at));
+              screenStudent(id);
+            }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+          };
+        });
+        document.getElementById("makePresent").onclick = function () {
+          if (!confirm("تحوّله لحضوري بكود دائم؟")) return;
+          API.setSubscription(id, "present", 0).then(function () { toast("تم"); screenStudent(id); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+        document.getElementById("resetPin").onclick = function () {
+          if (!confirm("توليد رقم سري جديد؟ القديم هيبقى مش شغال.")) return;
+          API.resetPin(id).then(function (res) { showCodesModal("رقم سري جديد", { pin: res.pin, code: st.code }); })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+        document.getElementById("clearSess").onclick = function () {
+          if (!confirm("تقفل كل الأجهزة اللي داخلة بحساب الطالب؟")) return;
+          API.clearSessions(id).then(function () { toast("تم"); }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+        document.getElementById("delStudent").onclick = function () {
+          if (!confirm("تحذف حساب " + st.full_name + " وكل سجله؟")) return;
+          API.deleteStudent(id).then(function () { toast("تم الحذف"); location.hash = "#/students"; })
+            .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+        };
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  /* ---------------- التوجيه ---------------- */
+  function route() {
+    var h = location.hash.replace(/^#/, "") || "/";
+    var p = h.split("/").filter(Boolean);
+    window.scrollTo(0, 0);
+    if (!p.length) return screenHome();
+    if (p[0] === "stages") return screenStages();
+    if (p[0] === "students") return screenStudents();
+    if (p[0] === "student") return screenStudent(p[1]);
+    if (p[0] === "stage") return screenStage(p[1]);
+    if (p[0] === "grade") return screenGrade(p[1]);
+    if (p[0] === "unit") return screenUnit(p[1]);
+    if (p[0] === "lesson") return screenLesson(p[1]);
+    if (p[0] === "settings") return screenSettings();
+    return screenHome();
+  }
+
+  function start() {
+    var bar = document.getElementById("demoBar");
+    if (bar) bar.hidden = E.LIVE;
+    API.getSettings().then(function (s) {
+      settings = s;
+      window.addEventListener("hashchange", route);
+      route();
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">تعذّر التحميل: ' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  if (!E.LIVE) {
+    start();
+  } else if (E.hasSession()) {
+    API.whoami().then(function (me) {
+      if (me && me.kind === "teacher") return start();
+      E.logout();
+      screenLogin();
+    }).catch(function () { E.logout(); screenLogin(); });
+  } else {
+    screenLogin();
+  }
+})();
