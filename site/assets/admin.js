@@ -13,7 +13,16 @@
   function errMsg(e) {
     if (!e) return "خطأ غير معروف";
     if (e.status === 401 || e.status === 403) return "الجلسة انتهت — اعمل تحديث للصفحة وادخل تاني";
-    return e.message || String(e);
+    var m = String(e.message || e);
+    /* نوع الطالب لسه مش في قاعدة البيانات */
+    if (/student_type/i.test(m) && /column|schema cache|function/i.test(m)) {
+      return "نوع الطالب لسه مش متسجل في قاعدة البيانات — شغّل ملف supabase/upgrade-student-type.sql في Supabase الأول وبعدين جرّب تاني";
+    }
+    /* عمود الفصل الدراسي لسه مش في قاعدة البيانات */
+    if (/term/i.test(m) && /column|schema cache/i.test(m)) {
+      return "عمود الفصل الدراسي لسه مش موجود في قاعدة البيانات — شغّل ملف supabase/upgrade-terms.sql في Supabase الأول وبعدين جرّب تاني";
+    }
+    return m;
   }
   function loadingHtml() { return '<div class="loading"><div class="spinner"></div>جاري التحميل…</div>'; }
   function firstName(n) {
@@ -104,14 +113,18 @@
   function drill(opts) {
     setTop(opts.title, opts.sub, opts.back);
     view.innerHTML = loadingHtml();
-    opts.load().then(function (items) {
+    opts.load().then(function (rows) {
+      var items = rows || [];
+      var shown = opts.filter ? items.filter(opts.filter) : items;
       var html = '<div class="sec-head"><h2>' + esc(opts.heading) + "</h2>" +
         (opts.addLabel ? '<button class="btn btn-primary btn-sm" id="addBtn">+ ' + esc(opts.addLabel) + "</button>" : "") + "</div>";
+      if (opts.head) html += opts.head(items);
       html += '<div class="section"><div class="list">';
-      if (!items.length) {
-        html += '<div class="empty"><span class="e-ico">' + icon("inbox", 26) + "</span>" + esc(opts.empty || "لسه مفيش حاجة هنا.") + "</div>";
+      if (!shown.length) {
+        html += '<div class="empty"><span class="e-ico">' + icon("inbox", 26) + "</span>" +
+          esc((items.length && opts.emptyFiltered) ? opts.emptyFiltered : (opts.empty || "لسه مفيش حاجة هنا.")) + "</div>";
       }
-      items.forEach(function (it, i) {
+      shown.forEach(function (it, i) {
         var r = opts.row(it, i);
         html += '<div class="manage-row">' +
           '<div class="body" data-open="' + i + '"><b>' + esc(r.title) + "</b>" +
@@ -126,14 +139,15 @@
       view.innerHTML = html;
       if (opts.addLabel) document.getElementById("addBtn").onclick = function () { opts.onAdd(); };
       view.querySelectorAll("[data-open]").forEach(function (el) {
-        el.onclick = function () { opts.onOpen(items[+el.getAttribute("data-open")]); };
+        el.onclick = function () { opts.onOpen(shown[+el.getAttribute("data-open")]); };
       });
       view.querySelectorAll("[data-edit]").forEach(function (el) {
-        el.onclick = function () { opts.onEdit(items[+el.getAttribute("data-edit")]); };
+        el.onclick = function () { opts.onEdit(shown[+el.getAttribute("data-edit")]); };
       });
       view.querySelectorAll("[data-del]").forEach(function (el) {
-        el.onclick = function () { opts.onDelete(items[+el.getAttribute("data-del")]); };
+        el.onclick = function () { opts.onDelete(shown[+el.getAttribute("data-del")]); };
       });
+      if (opts.after) opts.after(items, shown);
     }).catch(function (e) {
       view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(e.message || e) + "</div>";
     });
@@ -283,7 +297,23 @@
     });
   }
 
-  /* ---------------- الوحدات ---------------- */
+  /* ---------------- الوحدات (مقسّمة على الفصل الدراسي) ---------------- */
+  /* الفصل المختار في شاشة الصف — «الكل» افتراضيًا للمدرس */
+  var GT = {};
+
+  function termChipsHtml(gradeId, units) {
+    var terms = E.termsIn(units);
+    if (terms.length < 2) return "";
+    var cur = GT[gradeId] || "all";
+    function chip(k, label, n) {
+      return '<button type="button" class="chip' + (cur === k ? " on" : "") + '" data-tchip="' + k + '">' +
+        esc(label) + " (" + n + ")</button>";
+    }
+    return '<div class="chips" style="flex-wrap:wrap;overflow:visible;padding:16px 16px 2px">' +
+      chip("all", "كل الفصول", units.length) +
+      terms.map(function (k) { return chip(k, E.termShort(k), E.termCount(units, k)); }).join("") + "</div>";
+  }
+
   function screenGrade(gradeId) {
     API.getGrade(gradeId).then(function (grade) {
       if (!grade) { location.hash = "#/stages"; return; }
@@ -291,8 +321,18 @@
         title: grade.name, sub: "الوحدات", back: "#/stage/" + grade.stage_id, heading: "الوحدات", addLabel: "وحدة",
         load: function () { return API.listUnits(gradeId); },
         empty: "ضيف أول وحدة في الصف ده.",
+        emptyFiltered: "مفيش وحدات في الفصل ده لسه — اضغط «+ وحدة» وهتتضاف في نفس الفصل المختار.",
+        head: function (units) { return termChipsHtml(gradeId, units); },
+        filter: function (u) {
+          var cur = GT[gradeId] || "all";
+          return cur === "all" || E.termOf(u) === cur;
+        },
         row: function (u) {
-          return { title: u.title, sub: u.description || "", badge: u.is_published === false ? '<span class="pill warn">مخفي</span>' : "" };
+          return {
+            title: u.title, sub: u.description || "",
+            badge: '<span class="pill">' + esc(E.termShort(u.term)) + "</span>" +
+              (u.is_published === false ? '<span class="pill warn">مخفي</span>' : "")
+          };
         },
         onOpen: function (u) { location.hash = "#/unit/" + u.id; },
         footer: '<div class="section" style="margin-top:16px"><div class="list">' +
@@ -304,6 +344,11 @@
         onEdit: function (u) { editUnit(u, gradeId); },
         onDelete: function (u) {
           deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGrade(gradeId); });
+        },
+        after: function () {
+          view.querySelectorAll("[data-tchip]").forEach(function (b) {
+            b.onclick = function () { GT[gradeId] = b.getAttribute("data-tchip"); screenGrade(gradeId); };
+          });
         }
       });
     }).catch(function (e) {
@@ -311,16 +356,21 @@
     });
   }
   function editUnit(u, gradeId) {
+    var defTerm = u ? E.termOf(u)
+      : ((GT[gradeId] && GT[gradeId] !== "all") ? GT[gradeId] : "term1");
     modal({
       title: u ? "تعديل الوحدة" : "إضافة وحدة",
       fields: [
         { key: "title", label: "عنوان الوحدة", value: u ? u.title : "", placeholder: "مثال: الوحدة الأولى: المادة وتركيبها" },
         { key: "description", label: "وصف قصير (اختياري)", type: "textarea", value: u ? u.description : "" },
+        { key: "term", label: "الفصل الدراسي", type: "select", value: defTerm,
+          options: E.TERMS.map(function (t) { return { v: t.key, t: t.label }; }),
+          hint: "الوحدات بتظهر للطالب فصل واحد في المرة." },
         { key: "published", label: "ظاهرة للطلبة", type: "checkbox", value: u ? u.is_published !== false : true }
       ],
       onSubmit: function (v, close) {
         if (!v.title) { toast("اكتب عنوان الوحدة"); return; }
-        var row = { title: v.title, description: v.description || null, is_published: !!v.published };
+        var row = { title: v.title, description: v.description || null, is_published: !!v.published, term: E.termKey(v.term) };
         var p = u ? API.update("units", u.id, row)
           : API.listUnits(gradeId).then(function (list) { return API.create("units", Object.assign({ grade_id: gradeId, position: nextPos(list) }, row)); });
         return p.then(function () { close(); toast("تم"); screenGrade(gradeId); });
@@ -977,6 +1027,7 @@
 
   /* ---------------- الطلبة ---------------- */
   var studentFilter = "all";
+  var studentTypeFilter = "all";
 
   function studentStatus(st) {
     if (!st || st.is_active === false) return "suspended";
@@ -991,6 +1042,19 @@
     if (s === "pending") return '<span class="pill warn">مستني تفعيل</span>';
     return '<span class="pill bad">موقوف</span>';
   }
+  /* نوع الطالب: سنتر / منصة — شارة صغيرة بتفرّق الاتنين بنظرة */
+  function typePill(row) {
+    var k = E.studentTypeKey(row && row.student_type);
+    if (!k) return '<span class="pill" style="background:var(--card-2);color:var(--muted)">غير محدد</span>';
+    if (k === "center") return '<span class="pill">' + esc(E.studentTypeLabel(k)) + "</span>";
+    return '<span class="pill" style="background:transparent;border:1px solid var(--brand);color:var(--brand-ink)">' + esc(E.studentTypeLabel(k)) + "</span>";
+  }
+  var TYPE_OPTIONS = [
+    { v: "", t: "— غير محدد —" },
+    { v: "center", t: "سنتر (بيحضر)" },
+    { v: "platform", t: "منصة (أونلاين)" }
+  ];
+
   function fmtDate(iso) {
     if (!iso) return "—";
     try { return new Date(iso).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" }); }
@@ -1041,6 +1105,7 @@
       '</code><button class="mini" data-copy="' + esc(info.pin) + '">' + icon("copy", 14) + "</button></div>";
     if (info.parent_code) html += '<div class="code-box"><span class="small muted">كود ولي الأمر</span><code>' + esc(E.fmtCode(info.parent_code)) +
       '</code><button class="mini" data-copy="' + esc(info.parent_code) + '">' + icon("copy", 14) + "</button></div>";
+    if (info.student_type) html += '<div class="kv"><span class="k">نوع الطالب</span><span class="v">' + typePill(info) + "</span></div>";
     if (info.expires_at) html += '<div class="kv"><span class="k">مفعّل لحد</span><span class="v">' + esc(fmtDate(info.expires_at)) + "</span></div>";
     if (info.parent_whatsapp) html += '<div style="margin-top:12px">' + waBtn(info.parent_whatsapp, codesWaText(info), "ابعت الأكواد لولي الأمر على واتساب") + "</div>";
     var back = document.createElement("div");
@@ -1082,10 +1147,20 @@
         return '<button class="chip' + (studentFilter === f.k ? " on" : "") + '" data-f="' + f.k + '">' + esc(f.t) + "</button>";
       }).join("") + "</div>";
 
+      var typed = students.filter(function (s) { return E.studentTypeKey(s.student_type); }).length;
       if (studentFilter === "req") {
         html += '<div class="section"><div class="list" id="reqList"></div></div>';
       } else {
+        if (typed) {
+          html += '<div class="chips" style="margin-top:-6px">' +
+            [{ k: "all", t: "النوع: الكل" }, { k: "center", t: "سنتر" }, { k: "platform", t: "منصة" }].map(function (f) {
+              return '<button class="chip' + (studentTypeFilter === f.k ? " on" : "") + '" data-tf="' + f.k + '">' + esc(f.t) + "</button>";
+            }).join("") + "</div>";
+        } else {
+          studentTypeFilter = "all";
+        }
         var list = students.filter(function (s) {
+          if (studentTypeFilter !== "all" && E.studentTypeKey(s.student_type) !== studentTypeFilter) return false;
           if (studentFilter === "all") return true;
           if (studentFilter === "present") return (s.kind || "present") === "present";
           if (studentFilter === "paid") return s.kind === "paid";
@@ -1097,6 +1172,7 @@
         list.forEach(function (s) {
           html += '<div class="manage-row"><div class="body" data-open="' + esc(s.id) + '">' +
             "<b>" + esc(s.full_name) + "</b><span>" + esc(gmap[s.grade_id] || "بدون صف") + " · كود " + esc(E.fmtCode(s.code)) + "</span></div>" +
+            typePill(s) +
             statusPill(s) +
             waBtn(s.parent_whatsapp, waText(s, lastTry[s.id], lmap[(lastTry[s.id] || {}).lesson_id], gmap[s.grade_id]), "", "واتساب ولي الأمر") +
             "</div>";
@@ -1107,6 +1183,9 @@
 
       view.querySelectorAll("[data-f]").forEach(function (b) {
         b.onclick = function () { studentFilter = b.getAttribute("data-f"); screenStudents(); };
+      });
+      view.querySelectorAll("[data-tf]").forEach(function (b) {
+        b.onclick = function () { studentTypeFilter = b.getAttribute("data-tf"); screenStudents(); };
       });
       var onChip = view.querySelector(".chip.on");
       if (onChip && onChip.scrollIntoView) {
@@ -1120,7 +1199,8 @@
           title: "إضافة طالب",
           fields: [
             { key: "name", label: "اسم الطالب", value: "" },
-            { key: "kind", label: "النوع", type: "select", value: "present", options: [{ v: "present", t: "حضوري (كود مجاني)" }, { v: "paid", t: "مدفوع (شهر مبدئي)" }] },
+            { key: "kind", label: "نوع الاشتراك", type: "select", value: "present", options: [{ v: "present", t: "حضوري (كود مجاني)" }, { v: "paid", t: "مدفوع (شهر مبدئي)" }] },
+            { key: "stype", label: "نوع الطالب", type: "select", value: "", options: TYPE_OPTIONS },
             { key: "grade", label: "الصف", type: "select", value: (grades[0] || {}).id, options: grades.map(function (g) { return { v: g.id, t: g.name }; }) },
             { key: "parent", label: "اسم ولي الأمر (اختياري)", value: "" },
             { key: "pwa", label: "رقم واتساب ولي الأمر (اختياري)", type: "tel", value: "", placeholder: "01012345678", hint: "الرقم اللي هتبعت عليه إشعارات واتساب. اكتب 010… أو +20… — بيتحوّل لوحده لصيغة واتساب." },
@@ -1133,12 +1213,14 @@
             if (v.swa && !swa) { toast("رقم واتساب الطالب مش مظبوط"); return; }
             return API.createStudent({
               full_name: v.name, grade_id: v.grade, phone: pwa || null, parent_name: v.parent, kind: v.kind,
-              parent_whatsapp: pwa || null, student_whatsapp: swa || null
+              parent_whatsapp: pwa || null, student_whatsapp: swa || null,
+              student_type: E.studentTypeKey(v.stype) || null
             })
               .then(function (res) {
                 close();
                 showCodesModal("تم إنشاء الحساب", Object.assign({}, res, {
-                  student_name: v.name, parent_name: v.parent, parent_whatsapp: pwa
+                  student_name: v.name, parent_name: v.parent, parent_whatsapp: pwa,
+                  student_type: E.studentTypeKey(v.stype)
                 }));
                 screenStudents();
               });
@@ -1159,13 +1241,21 @@
       return;
     }
     box.innerHTML = pending.map(function (r, i) {
+      var pp = waNorm(r.parent_phone), sp = waNorm(r.phone);
+      var waMsg = "أهلاً، معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") +
+        ". وصلنا طلب اشتراك " + r.full_name + "، محتاجين نتأكد من التحويل.";
+      var waBtns = "";
+      if (pp) waBtns += waBtn(pp, waMsg, "راسل ولي الأمر");
+      if (sp && sp !== pp) waBtns += waBtn(sp, waMsg, "راسل الطالب");
       return '<div class="form-card" style="padding:14px;margin-bottom:10px">' +
-        '<div style="display:flex;align-items:center;gap:8px"><b style="font-size:14.5px">' + esc(r.full_name) + "</b>" +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:14.5px">' + esc(r.full_name) + "</b>" +
+        typePill(r) +
         '<span class="pill warn" style="margin-inline-start:auto">مستني تفعيل</span></div>' +
         '<div class="small muted" style="margin-top:6px">' + esc(r.phone || "بدون رقم") + " · " +
         esc(r.method === "instapay" ? "إنستاباي" : r.method === "vodafone" ? "فودافون كاش" : "طريقة تانية") +
         (r.reference ? " · " + esc(r.reference) : "") + " · " + esc(timeAgo(r.created_at)) + "</div>" +
-        (r.phone ? '<div style="margin-top:8px">' + waBtn(r.phone, "أهلاً، معاك " + (settings.teacher_name || "المدرس") + " من " + (settings.site_title || "المنصة") + ". وصلنا طلب اشتراك " + r.full_name + "، محتاجين نتأكد من التحويل.", "راسل واتساب") + "</div>" : "") +
+        (pp ? '<div class="small muted" style="margin-top:4px">واتساب ولي الأمر: <span dir="ltr">' + esc(waShow(pp)) + "</span></div>" : "") +
+        (waBtns ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">' + waBtns + "</div>" : "") +
         (r.proof_path ? '<button class="btn btn-ghost btn-sm" style="margin-top:8px" data-proof="' + i + '">عرض إثبات التحويل</button>' : "") +
         '<div class="form-actions" style="margin-top:10px">' +
         '<button class="btn btn-primary btn-sm" data-ok="' + i + '">تفعيل</button>' +
@@ -1181,12 +1271,24 @@
           fields: [{
             key: "days", label: "المدة", type: "select", value: "30",
             options: [{ v: "30", t: "شهر" }, { v: "90", t: "3 شهور" }, { v: "180", t: "6 شهور" }, { v: "365", t: "سنة" }]
-          }],
+          },
+          { key: "stype", label: "نوع الطالب", type: "select", value: E.studentTypeKey(r.student_type), options: TYPE_OPTIONS }],
           onSubmit: function (v, close) {
+            var want = E.studentTypeKey(v.stype);
             return API.approveRequest(r.id, Number(v.days)).then(function (res) {
-              close();
-              showCodesModal("تم التفعيل", res);
-              screenStudents();
+              /* لو المدرس غيّر النوع في نافذة التفعيل — أو الطلب قديم من غير نوع */
+              var fix = (want && want !== E.studentTypeKey(r.student_type))
+                ? API.updateStudent(res.student_id, { student_type: want }).catch(function () { return null; })
+                : Promise.resolve(null);
+              return fix.then(function () {
+                close();
+                showCodesModal("تم التفعيل", Object.assign({}, res, {
+                  student_name: r.full_name,
+                  parent_whatsapp: E.waNorm(r.parent_phone || r.phone),
+                  student_type: want || E.studentTypeKey(r.student_type)
+                }));
+                screenStudents();
+              });
             });
           }
         });
@@ -1216,6 +1318,7 @@
       fields: [
         { key: "name", label: "اسم الطالب", value: st.full_name },
         { key: "grade", label: "الصف", type: "select", value: st.grade_id, options: (grades || []).map(function (g) { return { v: g.id, t: g.name }; }) },
+        { key: "stype", label: "نوع الطالب", type: "select", value: E.studentTypeKey(st.student_type), options: TYPE_OPTIONS },
         { key: "parent", label: "اسم ولي الأمر (اختياري)", value: st.parent_name || "" },
         { key: "pwa", label: "رقم واتساب ولي الأمر", type: "tel", value: st.parent_whatsapp || "", placeholder: "01012345678", hint: "بيتظبط لوحده على صيغة واتساب. سيبه فاضي لو مش عايز رقم." },
         { key: "swa", label: "رقم واتساب الطالب", type: "tel", value: st.student_whatsapp || "", placeholder: "01012345678", hint: "لو الطالب عنده واتساب. سيبه فاضي لو مش عنده." }
@@ -1227,7 +1330,8 @@
         if (v.swa && !swa) { toast("رقم واتساب الطالب مش مظبوط"); return; }
         return API.updateStudent(id, {
           full_name: v.name, grade_id: v.grade || null, parent_name: v.parent || "",
-          parent_whatsapp: pwa || "", student_whatsapp: swa || ""
+          parent_whatsapp: pwa || "", student_whatsapp: swa || "",
+          student_type: E.studentTypeKey(v.stype)
         }).then(function () { close(); toast("تم الحفظ"); screenStudent(id); });
       }
     });
@@ -1255,13 +1359,14 @@
           '<div class="avatar" style="width:52px;height:52px;border-radius:16px;font-size:19px">' + esc(String(st.full_name).charAt(0)) + "</div>" +
           "<div><b style=\"font-size:16px\">" + esc(st.full_name) + "</b>" +
           '<div class="small muted">' + esc(g ? g.name : "بدون صف") + "</div></div>" +
-          '<div style="margin-inline-start:auto">' + statusPill(st) + "</div></div>" +
+          '<div style="margin-inline-start:auto;display:flex;gap:6px;align-items:center">' + typePill(st) + statusPill(st) + "</div></div>" +
           '<div class="kv"><span class="k">ولي الأمر</span><span class="v">' + esc(st.parent_name || "—") + "</span></div>" +
           '<div class="kv" style="margin-top:12px"><span class="k">واتساب ولي الأمر</span><span class="v" dir="ltr">' + esc(waShow(st.parent_whatsapp) || "—") + "</span>" +
           (waNorm(st.parent_whatsapp) ? '<button class="mini" data-copy="' + esc(waNorm(st.parent_whatsapp)) + '" title="نسخ الرقم">' + icon("copy", 14) + "</button>" : "") + "</div>" +
           '<div class="kv"><span class="k">واتساب الطالب</span><span class="v" dir="ltr">' + esc(waShow(st.student_whatsapp) || "—") + "</span>" +
           (waNorm(st.student_whatsapp) ? '<button class="mini" data-copy="' + esc(waNorm(st.student_whatsapp)) + '" title="نسخ الرقم">' + icon("copy", 14) + "</button>" : "") + "</div>" +
-          '<div class="kv"><span class="k">النوع</span><span class="v">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span></div>" +
+          '<div class="kv"><span class="k">نوع الطالب</span><span class="v">' + typePill(st) + "</span></div>" +
+          '<div class="kv"><span class="k">نوع الاشتراك</span><span class="v">' + ((st.kind || "present") === "paid" ? "مدفوع" : "حضوري") + "</span></div>" +
           '<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">' +
           waBtn(st.parent_whatsapp, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : ""), "إشعار واتساب لولي الأمر", "واتساب ولي الأمر") +
           waBtn(st.student_whatsapp, waText(st, attempts[0] || null, titles[(attempts[0] || {}).lesson_id], g ? g.name : "", true), "رسالة واتساب للطالب", "واتساب الطالب") +
@@ -1812,6 +1917,8 @@
      الملفات دي مربوطة بالصف نفسه مش بدرس: المدرس بيرفع
      مذكرة شرح / مراجعة / أسئلة / امتحان، وكل طلبة الصف
      بيشوفوها ويحمّلوها من صفحة «مذكرات وامتحانات الصف». */
+  /* آخر فصل اختاره المدرس وهو بيرفع مذكرة — بيفضل مختار */
+  var MK_TERM = "term1";
   function mkKinds() { return window.EDU.MATERIAL_KINDS; }
   function mkOf(k) { return window.EDU.materialKind(k); }
   function mkCounts(list) {
@@ -1884,6 +1991,10 @@
         mkKinds().map(function (k, i) {
           return '<button type="button" class="chip' + (i === 0 ? " on" : "") + '" data-mk="' + k.key + '">' + esc(k.label) + "</button>";
         }).join("") + "</div></div>" +
+        '<div class="field"><label>الفصل الدراسي</label><select id="mkTerm">' +
+        E.TERMS.map(function (t) {
+          return '<option value="' + t.key + '"' + (t.key === MK_TERM ? " selected" : "") + ">" + esc(t.label) + "</option>";
+        }).join("") + "</select></div>" +
         '<div class="field"><label>اسم الملف اللي هيظهر للطلبة (اختياري)</label>' +
         '<input type="text" id="mkTitle" placeholder="مثال: مراجعة الوحدة الأولى"></div>' +
         '<div class="up-box"><input type="file" id="mkFile" accept="application/pdf">' +
@@ -1901,7 +2012,9 @@
         mine.forEach(function (m) {
           var i = mats.indexOf(m);
           html += '<div class="file-row"><div class="ico">PDF</div><div class="body"><b>' + esc(m.title) + "</b><span>" +
-            (m.size_bytes ? E.fmtSize(m.size_bytes) + " · " : "") + esc(mkDate(m.created_at)) +
+            esc(E.termShort(m.term)) +
+            (m.size_bytes ? " · " + E.fmtSize(m.size_bytes) : "") +
+            (mkDate(m.created_at) ? " · " + esc(mkDate(m.created_at)) : "") +
             (m.is_published === false ? " · مخفي" : "") + "</span></div>" +
             '<button class="mini" data-meye="' + i + '" title="' +
             (m.is_published === false ? "إظهار للطلبة" : "إخفاء عن الطلبة") + '" aria-label="إظهار أو إخفاء">' +
@@ -1914,6 +2027,10 @@
       html += '<div class="foot" style="margin-top:22px">أي ملف ترفعه هنا بيظهر لكل طلبة ' + esc(grade.name) + " فورًا.</div>";
       html += "</div>";
       view.innerHTML = html;
+
+      /* الفصل المختار بيفضل محفوظ للرفعة اللي بعدها */
+      var termInput = document.getElementById("mkTerm");
+      if (termInput) termInput.onchange = function () { MK_TERM = E.termKey(termInput.value); };
 
       /* اختيار النوع */
       var picked = "explain";
@@ -1932,6 +2049,8 @@
         if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { toast("الملف لازم يكون PDF"); fileInput.value = ""; return; }
         if (f.size > 50 * 1024 * 1024) { toast("الملف أكبر من 50 ميجا"); fileInput.value = ""; return; }
         var title = (document.getElementById("mkTitle").value || "").trim() || f.name.replace(/\.pdf$/i, "");
+        var termSel = E.termKey((document.getElementById("mkTerm") || {}).value);
+        MK_TERM = termSel;
         fileInput.disabled = true;
         toast("جاري رفع الملف…");
         var upPath = null;
@@ -1939,7 +2058,7 @@
           upPath = path;
           return API.create("grade_materials", {
             grade_id: gradeId, kind: picked, title: title, storage_path: path,
-            size_bytes: f.size, is_published: true, position: nextPos(mats)
+            size_bytes: f.size, is_published: true, position: nextPos(mats), term: termSel
           });
         }).then(function () {
           toast("تم الرفع — الطلبة هيشوفوه");
@@ -1972,11 +2091,13 @@
             fields: [
               { key: "title", label: "اسم الملف اللي هيظهر للطلبة", value: m.title },
               { key: "kind", label: "النوع", type: "select", value: m.kind,
-                options: mkKinds().map(function (k) { return { v: k.key, t: k.label }; }) }
+                options: mkKinds().map(function (k) { return { v: k.key, t: k.label }; }) },
+              { key: "term", label: "الفصل الدراسي", type: "select", value: E.termOf(m),
+                options: E.TERMS.map(function (t) { return { v: t.key, t: t.label }; }) }
             ],
             onSubmit: function (v, close) {
               if (!v.title) { toast("اكتب اسم الملف"); return; }
-              return API.update("grade_materials", m.id, { title: v.title, kind: v.kind })
+              return API.update("grade_materials", m.id, { title: v.title, kind: v.kind, term: E.termKey(v.term) })
                 .then(function () { close(); toast("تم"); screenGradeMaterials(gradeId); });
             }
           });

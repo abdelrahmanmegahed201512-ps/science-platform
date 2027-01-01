@@ -2483,9 +2483,17 @@ alter table public.grade_materials add column if not exists kind         text no
 alter table public.grade_materials add column if not exists size_bytes   bigint;
 alter table public.grade_materials add column if not exists is_published boolean not null default true;
 alter table public.grade_materials add column if not exists position     int not null default 1;
+-- الفصل الدراسي: نفس الفصل اللي على الوحدات (term1 / term2)
+alter table public.grade_materials add column if not exists term         text not null default 'term1';
 
 do $$
 begin
+  if not exists (select 1 from pg_constraint where conname = 'grade_materials_term_chk') then
+    alter table public.grade_materials
+      add constraint grade_materials_term_chk
+      check (term in ('term1', 'term2'));
+  end if;
+
   if not exists (select 1 from pg_constraint where conname = 'grade_materials_kind_chk') then
     alter table public.grade_materials
       add constraint grade_materials_kind_chk
@@ -2495,6 +2503,9 @@ end $$;
 
 create index if not exists idx_grade_materials_grade
   on public.grade_materials (grade_id, kind, created_at desc);
+
+create index if not exists idx_materials_term
+  on public.grade_materials (grade_id, term, created_at desc);
 
 -- ---------------------------------------------------------
 -- 2) الصلاحيات

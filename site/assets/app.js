@@ -104,6 +104,39 @@
   }
   function num(n) { return String(n); }
 
+  /* ---------------- الفصل الدراسي داخل الصف ----------------
+     الفصل اللي الطالب اختاره بيتفتكر لكل صف على جهازه، والوحدات
+     بتتعرض لفصل واحد بس. لو الصف فيه وحدات في فصل واحد (أو لسه
+     من غير وحدات) مفيش مفتاح أصلًا — بنعرض اللي موجود على طول. */
+  function termMem(gradeId) {
+    try { return localStorage.getItem("edu_term_" + gradeId) || ""; } catch (e) { return ""; }
+  }
+  function termRemember(gradeId, key) {
+    try { localStorage.setItem("edu_term_" + gradeId, key); } catch (e) {}
+  }
+  function termPick(gradeId, list) {
+    var terms = E.termsIn(list);
+    var active = terms.length > 1 ? (termMem(gradeId) || terms[0]) : (terms[0] || "term1");
+    if (terms.length > 1 && terms.indexOf(active) < 0) active = terms[0];
+    return { terms: terms, active: active };
+  }
+  function termSwitchHtml(gradeId, list, active) {
+    var terms = E.termsIn(list);
+    if (terms.length < 2) return "";
+    return '<div class="seg" style="margin-bottom:12px">' + terms.map(function (k) {
+      return '<button type="button" data-term="' + k + '"' + (k === active ? ' class="on"' : "") + ">" +
+        esc(E.termShort(k)) + " (" + E.termCount(list, k) + ")</button>";
+    }).join("") + "</div>";
+  }
+  function bindTerm(gradeId, rerender) {
+    view.querySelectorAll("[data-term]").forEach(function (b) {
+      b.onclick = function () {
+        termRemember(gradeId, b.getAttribute("data-term"));
+        rerender();
+      };
+    });
+  }
+
   /* ---------------- الصفحة العامة ---------------- */
   function homePublic(isTeacher) {
     setTopbar(null, null, null, ME.kind !== "anon" ? LOGOUT_BTN : "");
@@ -194,26 +227,35 @@
     }).catch(fail);
   }
 
-  /* ---------------- الصف ← الوحدات ---------------- */
+  /* ---------------- الصف ← الوحدات (فصل دراسي واحد في المرة) ---------------- */
   function renderGrade(gradeId) {
     if (!guardContent()) return;
     loading();
     Promise.all([API.getGrade(gradeId), API.listUnits(gradeId)]).then(function (res) {
-      var grade = res[0], units = res[1];
+      var grade = res[0], all = res[1] || [];
       if (!grade) { view.innerHTML = emptyBox("inbox", "الصف مش موجود"); return; }
       var stageId = grade.stage_id;
-      setTopbar(grade.name, "الوحدات", "#/stage/" + stageId);
+      var pick = termPick(gradeId, all);
+      var units = pick.terms.length > 1
+        ? all.filter(function (u) { return E.termOf(u) === pick.active; })
+        : all;
+      setTopbar(grade.name, pick.terms.length > 1 ? E.termShort(pick.active) + " · الوحدات" : "الوحدات", "#/stage/" + stageId);
       return API.listLessonsForUnits(units.map(function (u) { return u.id; })).then(function (lessons) {
         var cnt = {};
-        lessons.forEach(function (l) { cnt[l.unit_id] = (cnt[l.unit_id] || 0) + 1; });
+        (lessons || []).forEach(function (l) { cnt[l.unit_id] = (cnt[l.unit_id] || 0) + 1; });
         var html = '<div class="section" style="padding-top:18px">' +
           '<div class="list" style="margin-bottom:14px"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
           '<div class="ico">' + icon("upload", 17) + '</div>' +
           '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات</span></div>' +
           '<div class="arrow">' + ICON_NEXT + '</div></a></div>' +
+          termSwitchHtml(gradeId, all, pick.active) +
           '<div class="section-title"><span class="dot"></span>الوحدات' +
           '<span class="count">' + units.length + "</span></div><div class=\"list\">";
-        if (!units.length) html += emptyBox("inbox", "لسه مفيش وحدات في الصف ده.");
+        if (!units.length) {
+          html += emptyBox("inbox", all.length
+            ? "مفيش وحدات في " + E.termShort(pick.active) + " لسه."
+            : "لسه مفيش وحدات في الصف ده.");
+        }
         units.forEach(function (u, ui) {
           var draft = u.is_published === false;
           html += '<div class="row" ' + (draft ? "" : 'data-go="#/unit/' + esc(u.id) + '"') +
@@ -226,6 +268,7 @@
         html += "</div></div>";
         view.innerHTML = html;
         bindGo();
+        bindTerm(gradeId, function () { renderGrade(gradeId); });
       });
     }).catch(fail);
   }
@@ -237,7 +280,7 @@
     Promise.all([API.getUnit(unitId)]).then(function (res) {
       var unit = res[0];
       if (!unit) { view.innerHTML = emptyBox("inbox", "الوحدة مش موجودة"); return; }
-      setTopbar(unit.title, "الدروس", "#/grade/" + unit.grade_id);
+      setTopbar(unit.title, E.termShort(unit.term) + " · الدروس", "#/grade/" + unit.grade_id);
       return API.listLessons(unitId).then(function (lessons) {
         var html = '<div class="section" style="padding-top:18px"><div class="section-title"><span class="dot"></span>دروس الوحدة' +
           '<span class="count">' + lessons.length + "</span></div><div class=\"list\">";
@@ -261,7 +304,7 @@
   /* ---------------- مذكرات وامتحانات الصف ----------------
      الملفات دي مربوطة بالصف نفسه مش بدرس، فبتظهر لكل طلبة
      الصف في مكان واحد: شرح / مراجعة / أسئلة / امتحانات. */
-  var MAT = { kind: "all" };
+  var MAT = { kind: "all", term: "all" };
 
   function matCounts(list) {
     var out = [];
@@ -306,15 +349,32 @@
       var kinds = window.EDU.MATERIAL_KINDS;
       setTopbar("مذكرات وامتحانات الصف", ME.grade_name || "", "#/grade/" + gid);
 
-      var chips = '<button class="chip' + (MAT.kind === "all" ? " on" : "") + '" data-kind="all">الكل (' + mats.length + ")</button>";
+      /* فلتر الفصل الدراسي — بيظهر بس لو الصف فيه ملفات في الفصلين */
+      var terms = E.termsIn(mats);
+      if (terms.length < 2) MAT.term = "all";
+      else if (MAT.term !== "all" && terms.indexOf(MAT.term) < 0) MAT.term = "all";
+      var inTerm = MAT.term === "all" ? mats : mats.filter(function (m) { return E.termOf(m) === MAT.term; });
+
+      var termChips = "";
+      if (terms.length > 1) {
+        termChips = '<div class="chips" style="flex-wrap:wrap;overflow:visible;padding-bottom:8px">' +
+          '<button class="chip' + (MAT.term === "all" ? " on" : "") + '" data-mterm="all">كل الفصول (' + mats.length + ")</button>" +
+          terms.map(function (k) {
+            return '<button class="chip' + (MAT.term === k ? " on" : "") + '" data-mterm="' + k + '">' +
+              esc(E.termShort(k)) + " (" + E.termCount(mats, k) + ")</button>";
+          }).join("") + "</div>";
+      }
+
+      var chips = '<button class="chip' + (MAT.kind === "all" ? " on" : "") + '" data-kind="all">الكل (' + inTerm.length + ")</button>";
       kinds.forEach(function (k) {
-        var n = mats.filter(function (m) { return m.kind === k.key; }).length;
+        var n = inTerm.filter(function (m) { return m.kind === k.key; }).length;
         chips += '<button class="chip' + (MAT.kind === k.key ? " on" : "") + '" data-kind="' + k.key + '">' +
           esc(k.label) + (n ? " (" + n + ")" : "") + "</button>";
       });
 
-      var shown = MAT.kind === "all" ? mats : mats.filter(function (m) { return m.kind === MAT.kind; });
-      var html = '<div class="section" style="padding-top:12px"><div class="chips" style="flex-wrap:wrap;overflow:visible">' + chips + "</div>";
+      var shown = MAT.kind === "all" ? inTerm : inTerm.filter(function (m) { return m.kind === MAT.kind; });
+      var html = '<div class="section" style="padding-top:12px">' + termChips +
+        '<div class="chips" style="flex-wrap:wrap;overflow:visible">' + chips + "</div>";
       if (!mats.length) {
         html += emptyBox("inbox", "المدرس لسه ما رفعش مذكرات للصف ده.");
       } else if (!shown.length) {
@@ -327,6 +387,7 @@
             '<div class="ico">PDF</div>' +
             '<div class="body"><b>' + esc(m.title) + "</b><span>" +
             '<i class="mk ' + k.cls + '">' + esc(k.label) + "</i>" +
+            (terms.length > 1 ? " · " + esc(E.termShort(m.term)) : "") +
             (m.size_bytes ? " · " + fmtSize(m.size_bytes) : "") +
             (m.created_at ? " · " + esc(fmtDate(m.created_at)) : "") + "</span></div>" +
             '<button class="dl-btn" data-dl="' + i + '" type="button">تحميل</button>' +
@@ -338,6 +399,9 @@
       html += '<div class="foot">الملف بيتفتح جوه المنصة، أو تنزّله على جهازك.</div>';
       view.innerHTML = html;
 
+      view.querySelectorAll("[data-mterm]").forEach(function (b) {
+        b.onclick = function () { MAT.term = b.getAttribute("data-mterm"); renderMaterials(); };
+      });
       view.querySelectorAll("[data-kind]").forEach(function (b) {
         b.onclick = function () { MAT.kind = b.getAttribute("data-kind"); renderMaterials(); };
       });
@@ -676,10 +740,19 @@
           '<div class="arrow">' + ICON_NEXT + '</div></a></div></div>';
       }
 
+      var upick = termPick(ME.grade_id, units);
+      var myUnits = upick.terms.length > 1
+        ? units.filter(function (u) { return E.termOf(u) === upick.active; })
+        : units;
       html += '<div class="section"><div class="section-title"><span class="dot"></span>وحدات صفك' +
-        '<span class="count">' + units.length + "</span></div><div class=\"list\">";
-      if (!units.length) html += emptyBox("inbox", "المدرس لسه مضافش وحدات لصفك.");
-      units.forEach(function (u, ui) {
+        '<span class="count">' + myUnits.length + "</span></div>" +
+        termSwitchHtml(ME.grade_id, units, upick.active) + '<div class="list">';
+      if (!myUnits.length) {
+        html += emptyBox("inbox", units.length
+          ? "مفيش وحدات في " + E.termShort(upick.active) + " لسه."
+          : "المدرس لسه مضافش وحدات لصفك.");
+      }
+      myUnits.forEach(function (u, ui) {
         var draft = u.is_published === false;
         html += '<div class="row" ' + (draft ? "" : 'data-go="#/unit/' + esc(u.id) + '"') +
           ' style="' + (draft ? "opacity:.6" : "") + '">' +
@@ -692,6 +765,7 @@
       html += '<div class="foot"><a href="#/subscribe">تجديد الاشتراك</a> · <a href="#" id="footOut">تسجيل الخروج</a></div>';
       view.innerHTML = html;
       bindGo();
+      bindTerm(ME.grade_id, homeStudent);
       var fo = document.getElementById("footOut");
       if (fo) fo.onclick = function (e) { e.preventDefault(); doLogout(); };
     }).catch(fail);
@@ -829,7 +903,14 @@
         (grades || []).map(function (g) {
           return '<option value="' + esc(g.id) + '"' + (g.id === preGrade ? " selected" : "") + ">" + esc(g.name) + "</option>";
         }).join("") + "</select></div>" +
-        '<div class="field"><label>رقم الموبايل</label><input type="tel" id="sbPhone" dir="ltr" value="' + esc(ME.phone || "") + '"></div>' +
+        '<div class="field"><label>رقم موبايل الطالب</label><input type="tel" id="sbPhone" dir="ltr" value="' + esc(ME.phone || "") + '" placeholder="01012345678"><div class="hint">رقم الطالب نفسه. لو مش عايز تكتبه سيبه فاضي.</div></div>' +
+        '<div class="field"><label>رقم واتساب ولي الأمر</label><input type="tel" id="sbParentPhone" dir="ltr" placeholder="01012345678"><div class="hint">عليه هنتواصل مع ولي الأمر وتبعته أكواد الدخول.</div></div>' +
+        '<div class="field"><label>نوع الطالب</label>' +
+        '<div class="seg" id="sbType">' +
+        '<button type="button" data-type="center">سنتر</button>' +
+        '<button type="button" data-type="platform">منصة</button>' +
+        "</div>" +
+        '<div class="hint">سنتر = بيحضر في السنتر · منصة = بيذاكر أونلاين.</div></div>' +
         '<div class="field"><label>طريقة الدفع</label><select id="sbMethod">' +
         '<option value="vodafone">فودافون كاش</option><option value="instapay">إنستاباي</option><option value="other">طريقة تانية</option>' +
         "</select></div>" +
@@ -844,22 +925,38 @@
         (settings.whatsapp || settings.phone ? " على " + esc(settings.whatsapp || settings.phone) : "") + "</div>";
       view.innerHTML = html;
 
+      var sbType = "";
+      view.querySelectorAll("#sbType [data-type]").forEach(function (b) {
+        b.onclick = function () {
+          sbType = b.getAttribute("data-type");
+          view.querySelectorAll("#sbType [data-type]").forEach(function (x) {
+            x.className = x === b ? "on" : "";
+          });
+        };
+      });
+
       document.getElementById("sbBtn").onclick = function () {
         var btn = this;
         var name = document.getElementById("sbName").value.trim();
         var grade = document.getElementById("sbGrade").value;
         var phone = document.getElementById("sbPhone").value.trim();
+        var parentRaw = document.getElementById("sbParentPhone").value.trim();
+        var parentPhone = E.waNorm(parentRaw);
         var method = document.getElementById("sbMethod").value;
         var ref = document.getElementById("sbRef").value.trim();
         var file = document.getElementById("sbProof").files && document.getElementById("sbProof").files[0];
         if (!name) { toast("اكتب اسم الطالب"); return; }
+        if (!sbType) { toast("اختار نوع الطالب: سنتر ولا منصة"); return; }
+        if (!parentRaw) { toast("اكتب رقم واتساب ولي الأمر"); return; }
+        if (!parentPhone) { toast("رقم ولي الأمر مش مظبوط — اكتب 010… أو +20…"); return; }
         btn.disabled = true;
         btn.textContent = "جاري الإرسال…";
         var up = (file && E.LIVE) ? API.upload(file, "requests").catch(function () { return null; }) : Promise.resolve(null);
         up.then(function (path) {
           return API.submitRequest({
             full_name: name, grade_id: grade, phone: phone, method: method,
-            reference: ref, proof_path: path
+            reference: ref, proof_path: path,
+            parent_phone: parentPhone, student_type: sbType
           });
         }).then(function (r) {
           if (!r || r.ok === false) throw new Error((r && r.error) || "مشكلة في الإرسال");

@@ -354,13 +354,13 @@
         { id: "gr9", stage_id: "st3", name: "الصف الثالث الثانوي", position: 3, created_at: t }
       ],
       units: [
-        { id: "un1", grade_id: "gr1", title: "الوحدة الأولى: الكائنات الحية", description: "حاجات الكائنات الحية وأجهزة جسم الإنسان", position: 1, is_published: true, created_at: t },
-        { id: "un2", grade_id: "gr1", title: "الوحدة الثانية: المادة والطاقة", description: "خواص المادة وتحولات الطاقة", position: 2, is_published: true, created_at: t },
-        { id: "un3", grade_id: "gr1", title: "الوحدة الثالثة: الأرض والفضاء", description: "قريبًا", position: 3, is_published: false, created_at: t },
-        { id: "un4", grade_id: "gr4", title: "الوحدة الأولى: المادة وتركيبها", description: "خواص المادة، حالاتها، الذرة والجزيء", position: 1, is_published: true, created_at: t },
-        { id: "un5", grade_id: "gr4", title: "الوحدة الثانية: الحركة والقوة", description: "الحركة في خط مستقيم والقوة والضغط", position: 2, is_published: true, created_at: t },
-        { id: "un6", grade_id: "gr5", title: "الوحدة الأولى: الخلية والوراثة", description: "الخلية وتركيبها، الوراثة والتكاثر", position: 1, is_published: true, created_at: t },
-        { id: "un7", grade_id: "gr7", title: "الوحدة الأولى: القياس الفيزيائي", description: "القياس والأخطاء والوحدات", position: 1, is_published: true, created_at: t }
+        { id: "un1", grade_id: "gr1", title: "الوحدة الأولى: الكائنات الحية", description: "حاجات الكائنات الحية وأجهزة جسم الإنسان", position: 1, is_published: true, term: "term1", created_at: t },
+        { id: "un2", grade_id: "gr1", title: "الوحدة الثانية: المادة والطاقة", description: "خواص المادة وتحولات الطاقة", position: 2, is_published: true, term: "term1", created_at: t },
+        { id: "un3", grade_id: "gr1", title: "الوحدة الثالثة: الأرض والفضاء", description: "قريبًا", position: 3, is_published: false, term: "term1", created_at: t },
+        { id: "un4", grade_id: "gr4", title: "الوحدة الأولى: المادة وتركيبها", description: "خواص المادة، حالاتها، الذرة والجزيء", position: 1, is_published: true, term: "term1", created_at: t },
+        { id: "un5", grade_id: "gr4", title: "الوحدة الثانية: الحركة والقوة", description: "الحركة في خط مستقيم والقوة والضغط", position: 2, is_published: true, term: "term2", created_at: t },
+        { id: "un6", grade_id: "gr5", title: "الوحدة الأولى: الخلية والوراثة", description: "الخلية وتركيبها، الوراثة والتكاثر", position: 1, is_published: true, term: "term1", created_at: t },
+        { id: "un7", grade_id: "gr7", title: "الوحدة الأولى: القياس الفيزيائي", description: "القياس والأخطاء والوحدات", position: 1, is_published: true, term: "term1", created_at: t }
       ],
       lessons: [
         { id: "ls1", unit_id: "un4", title: "المادة وخواصها", description: "الدرس الأول في الوحدة. هنعرف يعني إيه مادة، وإيه الخواص اللي بتفرقها عن غيرها (الكتلة، الحجم، الكثافة)، وإزاي نقيس كل خاصية.", video_source: "youtube", youtube_url: "", video_path: null, position: 1, is_published: true, created_at: t },
@@ -377,10 +377,10 @@
         { id: "fl3", lesson_id: "ls2", title: "مذكرة حالات المادة", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, position: 1, created_at: t }
       ],
       materials: [
-        { id: "mt1", grade_id: "gr4", kind: "explain", title: "مذكرة شرح الوحدة الأولى كاملة", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, position: 1, created_at: nowISO(-52) },
-        { id: "mt2", grade_id: "gr4", kind: "review", title: "مراجعة ليلة الامتحان — الوحدة الأولى", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, position: 2, created_at: nowISO(-30) },
-        { id: "mt3", grade_id: "gr4", kind: "questions", title: "أسئلة وتدريبات على المادة وخواصها", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, position: 3, created_at: nowISO(-20) },
-        { id: "mt4", grade_id: "gr4", kind: "exams", title: "امتحان الشهر الأول", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, position: 4, created_at: nowISO(-6) }
+        { id: "mt1", grade_id: "gr4", kind: "explain", title: "مذكرة شرح الوحدة الأولى كاملة", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, term: "term1", position: 1, created_at: nowISO(-52) },
+        { id: "mt2", grade_id: "gr4", kind: "review", title: "مراجعة ليلة الامتحان — الوحدة الأولى", storage_path: "assets/demo/memo-1.pdf", size_bytes: 161324, is_published: true, term: "term1", position: 2, created_at: nowISO(-30) },
+        { id: "mt3", grade_id: "gr4", kind: "questions", title: "أسئلة وتدريبات على المادة وخواصها", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, term: "term2", position: 3, created_at: nowISO(-20) },
+        { id: "mt4", grade_id: "gr4", kind: "exams", title: "امتحان الشهر الأول", storage_path: "assets/demo/drills-1.pdf", size_bytes: 104243, is_published: true, term: "term2", position: 4, created_at: nowISO(-6) }
       ],
       quizzes: [
         { id: "qz1", lesson_id: "ls1", title: "امتحان الدرس الأول", is_published: true, created_at: t }
@@ -391,9 +391,9 @@
         { id: "qn3", quiz_id: "qz1", question_text: "لما السائل يتحوّل لغاز بنسمّي العملية:", options: ["التجمّد", "التبخّر", "التكاثف", "الانصهار"], correct_index: 1, position: 3, created_at: t }
       ],
       students: [
-        { id: "sd1", full_name: "أحمد محمود", grade_id: "gr4", code: "K7M2QX", pin: "1234", parent_code: "P4H7K9XQ", parent_name: "محمود سيد", phone: "01012345678", parent_whatsapp: "201012345678", student_whatsapp: "201001112223", kind: "present", expires_at: null, is_active: true, created_at: t },
-        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", parent_whatsapp: "201198765432", student_whatsapp: null, kind: "paid", expires_at: nowISO(5 * 24), is_active: true, created_at: t },
-        { id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", code: "R6B4YC", pin: "1234", parent_code: "M8Q3RT5N", parent_name: "إبراهيم فتحي", phone: "01234567890", parent_whatsapp: "201234567890", student_whatsapp: null, kind: "paid", expires_at: nowISO(-3 * 24), is_active: true, created_at: t },
+        { id: "sd1", full_name: "أحمد محمود", grade_id: "gr4", code: "K7M2QX", pin: "1234", parent_code: "P4H7K9XQ", parent_name: "محمود سيد", phone: "01012345678", parent_whatsapp: "201012345678", student_whatsapp: "201001112223", student_type: "center", kind: "present", expires_at: null, is_active: true, created_at: t },
+        { id: "sd2", full_name: "مريم حسن", grade_id: "gr4", code: "T3N8WD", pin: "1234", parent_code: "H2K9PLM4", parent_name: "هالة فؤاد", phone: "01198765432", parent_whatsapp: "201198765432", student_whatsapp: null, student_type: "platform", kind: "paid", expires_at: nowISO(5 * 24), is_active: true, created_at: t },
+        { id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", code: "R6B4YC", pin: "1234", parent_code: "M8Q3RT5N", parent_name: "إبراهيم فتحي", phone: "01234567890", parent_whatsapp: "201234567890", student_whatsapp: null, student_type: "platform", kind: "paid", expires_at: nowISO(-3 * 24), is_active: true, created_at: t },
         { id: "sd4", full_name: "سلمى عادل", grade_id: "gr1", code: "A9F3JK", pin: "1234", parent_code: "W7X2CJ6B", parent_name: "عادل رشدي", phone: null, parent_whatsapp: null, student_whatsapp: null, kind: "present", expires_at: null, is_active: true, created_at: t }
       ],
       views: [
@@ -420,8 +420,8 @@
           body: "شكرًا يا دكتور، كده الدرس بقى أسهل.", created_at: nowISO(-3), deleted_at: null }
       ],
       requests: [
-        { id: "rq1", student_id: null, full_name: "كريم مصطفى", grade_id: "gr4", phone: "01098765432", method: "vodafone", reference: "01098765432", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-7) },
-        { id: "rq2", student_id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", phone: "01234567890", method: "instapay", reference: "youssef@instapay", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-20) }
+        { id: "rq1", student_id: null, full_name: "كريم مصطفى", grade_id: "gr4", phone: "01098765432", parent_phone: "01099887766", student_type: "platform", method: "vodafone", reference: "01098765432", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-7) },
+        { id: "rq2", student_id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", phone: "01234567890", parent_phone: null, student_type: null, method: "instapay", reference: "youssef@instapay", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-20) }
       ],
       ai_usage: [
         { id: "au1", student_id: "sd1", actor: "student", kind: "ask", day: new Date().toISOString().slice(0, 10), created_at: nowISO(-2) },
@@ -464,14 +464,16 @@
 
   }
   function nid() { return "d" + Math.random().toString(36).slice(2, 10); }
+  /* وضع المعاينة بيسمّي جدول مذكرات الصف «materials» بدل grade_materials */
+  function demoTable(t) { return t === "grade_materials" ? "materials" : t; }
   function demoInsert(table, row) {
     var r = Object.assign({ id: nid(), created_at: new Date().toISOString() }, row);
-    demo.db[table].push(r);
+    demo.db[demoTable(table)].push(r);
     demoSave();
     return Promise.resolve(r);
   }
   function demoPatch(table, id, row) {
-    var list = demo.db[table];
+    var list = demo.db[demoTable(table)];
     for (var i = 0; i < list.length; i++) {
       if (list[i].id === id) {
         list[i] = Object.assign({}, list[i], row);
@@ -521,7 +523,7 @@
       demo.db.views = demo.db.views.filter(function (v) { return v.student_id !== id; });
       demo.db.attempts = demo.db.attempts.filter(function (a) { return a.student_id !== id; });
     }
-    demo.db[table] = demo.db[table].filter(function (x) { return x.id !== id; });
+    demo.db[demoTable(table)] = demo.db[demoTable(table)].filter(function (x) { return x.id !== id; });
     demoSave();
     return Promise.resolve();
   }
@@ -966,6 +968,69 @@
     return { ok: true, units_new: nu, units_updated: uu, lessons_new: nl, lessons_updated: lu, term: term };
   }
 
+  /* ---------------- الفصل الدراسي ----------------
+     كل وحدة مربوطة بفصل دراسي: term1 (الأول) أو term2 (التاني).
+     الوحدات القديمة اللي اتضافت قبل الخاصية دي بقت term1 لوحدها
+     (نفس الافتراضي في قاعدة البيانات)، فمفيش حاجة اختفت. */
+  var TERMS = [
+    { key: "term1", label: "الفصل الدراسي الأول", short: "الفصل الأول" },
+    { key: "term2", label: "الفصل الدراسي الثاني", short: "الفصل الثاني" }
+  ];
+  function termKey(t) { return t === "term2" ? "term2" : "term1"; }
+  function termOf(row) { return termKey(row && row.term); }
+  function termShort(t) { return termKey(t) === "term2" ? TERMS[1].short : TERMS[0].short; }
+  /* الفصول اللي فيها محتوى فعلًا، بترتيب الأول ثم التاني */
+  function termsIn(list) {
+    var has = { term1: false, term2: false };
+    (list || []).forEach(function (x) { has[termOf(x)] = true; });
+    return TERMS.filter(function (t) { return has[t.key]; }).map(function (t) { return t.key; });
+  }
+  function termCount(list, key) {
+    return (list || []).filter(function (x) { return termOf(x) === key; }).length;
+  }
+
+  /* ---------------- نوع الطالب ----------------
+     سنتر = بيحضر في السنتر · منصة = بيذاكر أونلاين.
+     الطلبة اللي اتضافوا قبل الخاصية دي مالهمش نوع لحد ما
+     المدرس يحدده من صفحة الطالب. */
+  var STUDENT_TYPES = [
+    { key: "center", label: "سنتر" },
+    { key: "platform", label: "منصة" }
+  ];
+  function studentTypeKey(t) { return t === "center" || t === "platform" ? t : ""; }
+  function studentTypeLabel(t) {
+    var k = studentTypeKey(t);
+    return k === "center" ? "سنتر" : k === "platform" ? "منصة" : "";
+  }
+
+  /* توحيد رقم واتساب: ٠١٠… / 010… / 1012345678 / +20… / 0020… ← 201012345678 */
+  var WA_AR = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  function waDigits(raw) {
+    var s = String(raw == null ? "" : raw), out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i), j = WA_AR.indexOf(c);
+      out += j >= 0 ? String(j % 10) : c;
+    }
+    return out.replace(/[^0-9]/g, "");
+  }
+  function waNorm(raw) {
+    var s = waDigits(raw);
+    if (!s) return "";
+    if (s.slice(0, 2) === "00") s = s.slice(2);
+    if (s.slice(0, 2) === "20" && s.length >= 11) return s;
+    if (s.charAt(0) === "0") {
+      var rest = s.slice(1);
+      if (rest.length === 10 && rest.charAt(0) === "1") return "20" + rest;
+      if (rest.length === 9 && (rest.charAt(0) === "2" || rest.charAt(0) === "3")) return "20" + rest;
+      return "";
+    } else if (s.length === 10 && s.charAt(0) === "1") {
+      return "20" + s;
+    } else if (s.length === 9 && s.charAt(0) === "2") {
+      return "20" + s;
+    }
+    return s.length >= 11 && s.length <= 15 ? s : "";
+  }
+
   /* ---------------- أنواع مذكرات الصف ----------------
      مذكرات الصف مربوطة بالصف نفسه مش بدرس، وأربع أنواع بس. */
   var MATERIAL_KINDS = [
@@ -1199,14 +1264,19 @@
         }).then(function (res) {
           /* أرقام الواتساب بتتحفظ بعد الإنشاء — قاعدة البيانات بتملّي
              رقم ولي الأمر من phone لوحدها، والتعديل بيضيف رقم الطالب. */
-          if (!res || !res.student_id || (!pwa && !row.student_whatsapp)) return res;
-          return rpc("teacher_update_student", {
-            p_student_id: res.student_id,
-            p_parent_whatsapp: pwa,
-            p_student_whatsapp: row.student_whatsapp || null
-          }).then(function (u) {
-            return Object.assign({}, res, { parent_whatsapp: (u && u.parent_whatsapp) || pwa });
-          }).catch(function () { return res; });
+          var stype = studentTypeKey(row.student_type);
+          if (!res || !res.student_id || (!pwa && !row.student_whatsapp && !stype)) return res;
+          var nums = { p_student_id: res.student_id, p_parent_whatsapp: pwa, p_student_whatsapp: row.student_whatsapp || null };
+          return rpc("teacher_update_student", Object.assign({}, nums, { p_student_type: stype || null }))
+            .catch(function () {
+              /* قاعدة البيانات لسه من غير عمود نوع الطالب — نحفظ الأرقام على الأقل */
+              if (!pwa && !row.student_whatsapp) return null;
+              return rpc("teacher_update_student", nums).catch(function () { return null; });
+            })
+            .then(function (u) {
+              return Object.assign({}, res, { parent_whatsapp: (u && u.parent_whatsapp) || pwa });
+            })
+            .catch(function () { return res; });
         });
       }
       var alpha = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -1219,6 +1289,7 @@
         id: nid(), full_name: row.full_name, grade_id: row.grade_id, code: code, pin: pin,
         parent_code: pcode, parent_name: row.parent_name || null, phone: row.phone || null,
         parent_whatsapp: row.parent_whatsapp || row.phone || null, student_whatsapp: row.student_whatsapp || null,
+        student_type: studentTypeKey(row.student_type) || null,
         kind: row.kind === "paid" ? "paid" : "present",
         expires_at: row.kind === "paid" ? new Date(Date.now() + 30 * 864e5).toISOString() : null,
         is_active: true, created_at: new Date().toISOString()
@@ -1247,7 +1318,8 @@
           p_grade_id: row.grade_id || null,
           p_parent_name: row.parent_name == null ? null : row.parent_name,
           p_parent_whatsapp: row.parent_whatsapp == null ? null : row.parent_whatsapp,
-          p_student_whatsapp: row.student_whatsapp == null ? null : row.student_whatsapp
+          p_student_whatsapp: row.student_whatsapp == null ? null : row.student_whatsapp,
+          p_student_type: row.student_type == null ? null : row.student_type
         });
       }
       return demoPatch("students", id, row);
@@ -1280,7 +1352,9 @@
       if (LIVE && !DEMO_ONLY) {
         return rpc("submit_request", {
           p_full_name: row.full_name, p_grade_id: row.grade_id || null, p_phone: row.phone || null,
-          p_method: row.method || "vodafone", p_reference: row.reference || null, p_proof_path: row.proof_path || null
+          p_method: row.method || "vodafone", p_reference: row.reference || null, p_proof_path: row.proof_path || null,
+          p_parent_phone: row.parent_phone || null,
+          p_student_type: studentTypeKey(row.student_type) || null
         });
       }
       var r = {
@@ -1288,6 +1362,7 @@
         full_name: row.full_name, grade_id: row.grade_id || null, phone: row.phone || null,
         method: row.method || "vodafone", reference: row.reference || null,
         proof_path: row.proof_path || null, provider: "manual", status: "pending",
+        parent_phone: row.parent_phone || null, student_type: studentTypeKey(row.student_type) || null,
         note: null, created_at: new Date().toISOString()
       };
       demo.db.requests.push(r);
@@ -1318,7 +1393,9 @@
         function gen(n) { var o = ""; for (var i = 0; i < n; i++) o += alpha.charAt(Math.floor(Math.random() * alpha.length)); return o; }
         st = {
           id: nid(), full_name: r.full_name, grade_id: r.grade_id, code: gen(6), pin: String(Math.floor(Math.random() * 10000)).padStart(4, "0"),
-          parent_code: gen(8), parent_name: null, phone: r.phone, parent_whatsapp: r.phone || null, student_whatsapp: null,
+          parent_code: gen(8), parent_name: null, phone: r.phone, parent_whatsapp: r.parent_phone || r.phone || null,
+          student_whatsapp: r.parent_phone ? r.phone || null : null,
+          student_type: studentTypeKey(r.student_type) || null,
           kind: "paid", expires_at: null, is_active: true,
           created_at: new Date().toISOString()
         };
@@ -1329,6 +1406,7 @@
       st.kind = "paid";
       st.expires_at = new Date(base + (days || 30) * 864e5).toISOString();
       st.is_active = true;
+      if (!st.student_type) st.student_type = studentTypeKey(r.student_type) || null;
       r.status = "approved";
       r.reviewed_at = new Date().toISOString();
       demoSave();
@@ -1735,6 +1813,16 @@
     sortPos: sortPos,
     MATERIAL_KINDS: MATERIAL_KINDS,
     materialKind: materialKind,
+    TERMS: TERMS,
+    termKey: termKey,
+    termOf: termOf,
+    termShort: termShort,
+    termsIn: termsIn,
+    termCount: termCount,
+    STUDENT_TYPES: STUDENT_TYPES,
+    studentTypeKey: studentTypeKey,
+    studentTypeLabel: studentTypeLabel,
+    waNorm: waNorm,
     groupViews: groupViews,
     icon: icon,
     forceDemo: forceDemo,
