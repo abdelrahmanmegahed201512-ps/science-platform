@@ -3,6 +3,9 @@
    ---------------------------------------------------------
    EDU_BOOK.mount(view)  ← شاشة الاستيراد كاملة (للمدرس بس)
 
+   الدفعات بتباعد بينها عشان حد Gemini المجاني (١٥ طلب/دقيقة لكل موديل)،
+   والتحليل اللي بيقف بيحفظ اللي اتقرأ وبيكمّل من مكانه.
+
    الخطوات: رفع PDF ← تحليل (pdf.js + Gemini) ← مراجعة الشجرة
    ← (اختياري) استخراج نص الصفحات المصوّرة لكل درس ← اعتماد وكتابة
    في قاعدة البيانات ← مذكرة/امتحان لكل درس.
@@ -22,6 +25,16 @@
   var IMG_QUALITY = 0.82;
   var IMG_BYTES_MAX = 1200000; /* أقصى حجم صور في النداء الواحد (حروف base64) */
 
+  /* حد Gemini المجاني ١٥ طلب في الدقيقة لكل موديل. الدفعات كانت بتتبعت ورا
+     بعض على طول، فكتاب ٣٣ دفعة كان بيخبط في الحد عند الدفعة ١٧ ويرجع خطأ.
+     بقى فيه فاصل بين النداءات، والنداء اللي الدالة تقول عليه «استنى» بيستنى
+     المدة اللي جوجل بيقولها ويعيد نفس الدفعة بدل ما التحليل كله يفشل. */
+  var PACE_GAP_MS = 4300;        /* أقل فاصل بين بداية نداء وبداية اللي بعده */
+  var PACE_WINDOW_MS = 60000;
+  var PACE_MAX_IN_WINDOW = 13;   /* أقل من ١٥ بهامش أمان */
+  var PACE_MAX_WAIT_MS = 120000;
+  var QUOTA_TRIES = 3;           /* كام مرة نستنى ونعيد نفس الدفعة قبل ما نوقف */
+
   var S = {
     step: 1,
     file: null,
@@ -36,7 +49,9 @@
     result: null,
     importId: null,
     memos: {},
-    ocrBusy: false
+    ocrBusy: false,
+    stop: null,      /* الدفعة اللي التحليل وقف عندها — الباقي منها بيكمّل */
+    orphans: []
   };
 
   var TERMS = { term1: "الفصل الدراسي الأول", term2: "الفصل الدراسي الثاني" };
@@ -87,10 +102,78 @@
       (S.busy ? '<span class="spinner sm"></span>' : "") + esc(S.msg) + "</div>" : "";
   }
 
+  /* ---------------- تنظيم سرعة النداءات ----------------
+     كل نداء للذكاء الاصطناعي بيعدّي من هنا. الفاصل بيمنع الخبط في حد
+     Gemini المجاني، والانتظار بيتكتب في سطر بيعدّ الثواني عشان مايبقاش
+     شبه التعليق. */
+  var callStarts = [];
+
+  function paceWaitMs() {
+    var now = Date.now();
+    callStarts = callStarts.filter(function (t) { return now - t < PACE_WINDOW_MS; });
+    var wait = 0;
+    if (callStarts.length) {
+      wait = Math.max(wait, callStarts[callStarts.length - 1] + PACE_GAP_MS - now);
+    }
+    if (callStarts.length >= PACE_MAX_IN_WINDOW) {
+      wait = Math.max(wait, callStarts[0] + PACE_WINDOW_MS + 400 - now);
+    }
+    return Math.min(Math.max(0, wait), PACE_MAX_WAIT_MS);
+  }
+
+  function pause(label, ms) {
+    if (!(ms > 0)) return Promise.resolve();
+    var end = Date.now() + ms;
+    return new Promise(function (res) {
+      (function tick() {
+        var left = end - Date.now();
+        if (left <= 0) { res(); return; }
+        setMsg(label + " (" + Math.ceil(left / 1000) + " ثانية)…");
+        setTimeout(tick, Math.min(500, left));
+      })();
+    });
+  }
+
+  function rateStop(r) {
+    var e = new Error((r && r.error) || "حد استخدام Gemini قفل دلوقتي");
+    e.rate = true;
+    e.retry_after = num(r && r.retry_after) || 30;
+    return e;
+  }
+
+  /* بيفصل بين النداءات، ولو الحد قفل بيستنى المدة اللي الدالة رجّعتها
+     ويعيد نفس الدفعة (مش الكتاب من الأول) */
+  function aiCall(action, payload, head, tries) {
+    var left = tries == null ? QUOTA_TRIES : tries;
+    function again(r) {
+      if (left <= 0) throw rateStop(r);
+      left--;
+      var secs = Math.max(5, Math.min(num(r && r.retry_after) || 15, 120));
+      return pause(head + " · حد الاستخدام قفل، بستنى", secs * 1000).then(once);
+    }
+    function once() {
+      var w = paceWaitMs();
+      return pause(w ? head + " · بستنى شوية عشان حد الاستخدام" : "", w).then(function () {
+        setMsg(head);
+        callStarts.push(Date.now());
+        return API.bookAI(action, payload);
+      }).then(function (r) {
+        if (r && r.ok === false && r.code === "rate_limited") return again(r);
+        return r;
+      }, function (e) {
+        var d = e && e.data;
+        if (d && d.code === "rate_limited") return again(d);
+        throw e;
+      });
+    }
+    return once();
+  }
+
   /* ---------------- الشاشة ---------------- */
   function mount(view) {
     S.step = 1; S.chapters = []; S.result = null; S.msg = ""; S.err = ""; S.pages = [];
     S.chunkStats = []; S.chunksTotal = 0; S.pagesRead = 0; S.pageCount = 0; S.ocrBusy = false;
+    S.stop = null; S.orphans = []; callStarts = [];
     view.innerHTML = '<div class="bk-wrap"><div class="bk-head">' +
       '<div><b>استيراد كتاب الوزارة</b><span>ارفع الكتاب ← نقرا الفصول والدروس ← تراجعها ← تدخلها المنصة</span></div>' +
       '<span class="bk-pill">للمدرس فقط</span></div>' +
@@ -225,13 +308,17 @@
       S.pagesRead = S.pages.length;
       setMsg("بنستخرج الفصول والدروس… (الملف " + count + " صفحة · اتقرأ " + S.pagesRead + ")");
       return aiStructure();
-    }).then(function (chapters) {
-      S.chapters = chapters;
+    }).then(function (res) {
+      S.chapters = (res && res.chapters) || [];
       S.busy = false;
       S.msg = "";
-      if (!chapters.length) throw new Error("الذكاء الاصطناعي مرجّعش أي فصول — جرّب ملف أوضح");
+      if (!S.chapters.length) {
+        if (res && res.stopped) throw (res.stopped.err || new Error("التحليل وقف"));
+        throw new Error("الذكاء الاصطناعي مرجّعش أي فصول — جرّب ملف أوضح");
+      }
       S.step = 3;
       drawStep();
+      if (res && res.stopped) noteStop(res.stopped);
     }).catch(function (e) {
       S.busy = false;
       setMsg("مشكلة: " + ((e && e.message) || "جرّب تاني"), true);
@@ -374,29 +461,71 @@
 
   /* بنبعت الصفحات على دفعات، وكل دفعة بترجّع الفصول والدروس اللي فيها، وبنلمّهم.
      كل دفعة بترجّع عدّادها، والدفعة اللي ردها يتقطع بتتقسم نصين وبتتعاد. */
-  function aiStructure() {
+  function aiStructure(startIdx, seed) {
     var chunks = buildChunks();
-    var found = [];
-    var orphans = [];
-    S.chunkStats = [];
+    var from = startIdx || 0;
+    var found = (seed && seed.found) ? seed.found : [];
+    var orphans = (seed && seed.orphans) ? seed.orphans : [];
+    if (!seed) S.chunkStats = [];
     S.chunksTotal = chunks.length;
+    S.stop = null;
+    S.orphans = orphans;
 
     var chain = Promise.resolve();
-    chunks.forEach(function (chunk, idx) {
+    chunks.slice(from).forEach(function (chunk, i) {
+      var idx = from + i;
       chain = chain.then(function () {
-        return analyseChunk(chunk, idx, chunks.length, found, orphans, 0);
+        if (S.stop) return null;
+        /* الدفعة اللي بتفشل مش بتضيّع اللي قبلها: بنحفظ اللي اتقرأ،
+           والمدرس بيكمّل من الدفعة دي بدل ما يعيد الكتاب كله */
+        return analyseChunk(chunk, idx, chunks.length, found, orphans, 0).catch(function (e) {
+          S.stop = { idx: idx, page: chunk[0].n, err: e };
+          return null;
+        });
       });
     });
     return chain.then(function () {
       mergeOrphans(found, orphans);
-      return attachBodies(found);
+      return { chapters: attachBodies(found), stopped: S.stop };
+    });
+  }
+
+  /* سطر التحليل اللي وقف + زرار يكمّل من نفس الدفعة */
+  function noteStop(st) {
+    var e = st.err || {};
+    var why = e.rate ? "حد استخدام Gemini قفل" : (e.message || "التحليل وقف");
+    var left = Math.max(0, (S.chunksTotal || 0) - (st.idx + 1));
+    setMsg("التحليل وقف عند الدفعة " + (st.idx + 1) + " من " + (S.chunksTotal || "?") +
+      " (" + why + "). الفصول اللي اتقرأت محفوظة، وفاضل " +
+      (left === 1 ? "دفعة واحدة" : left + " دفعة") +
+      " — دوس «كمّل تحليل الصفحات الباقية» تحت.", true);
+  }
+
+  function resumeAnalyse(btn) {
+    if (S.busy || !S.stop) return;
+    collectTree();
+    var stop = S.stop;
+    S.busy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "بنكمّل…"; }
+    setMsg("بنكمّل التحليل من الدفعة " + (stop.idx + 1) + " من " + (S.chunksTotal || "?") + "…");
+    aiStructure(stop.idx, { found: S.chapters, orphans: S.orphans }).then(function (res) {
+      S.busy = false;
+      S.chapters = (res && res.chapters) || S.chapters;
+      S.step = 3;
+      drawStep();
+      if (res && res.stopped) noteStop(res.stopped);
+      else setMsg("");
+    }).catch(function (e) {
+      S.busy = false;
+      setMsg("مشكلة: " + ((e && e.message) || "جرّب تاني"), true);
     });
   }
 
   function analyseChunk(chunk, idx, total, found, orphans, depth) {
-    setMsg("بنحلّل الدفعة " + (idx + 1) + " من " + total + " (" + pageSpan(chunk) + ")… " +
-      found.length + " فصل لحد دلوقتي");
-    return API.bookAI("structure", {
+    var head = "بنحلّل الدفعة " + (idx + 1) + " من " + total + " (" + pageSpan(chunk) + ")… " +
+      found.length + " فصل لحد دلوقتي";
+    setMsg(head);
+    return aiCall("structure", {
       term: S.term,
       book_title: S.title,
       grade: gradeName(),
@@ -406,7 +535,7 @@
       page_from: chunk[0].n,
       page_to: chunk[chunk.length - 1].n,
       known: found.map(function (c) { return { title: c.title, page: c.page }; })
-    }).then(function (r) {
+    }, head).then(function (r) {
       if (r && r.ok === false) {
         if (r.retry_split) return splitChunk(chunk, idx, total, found, orphans, depth, r.error);
         throw new Error(r.error || "التحليل وقف");
@@ -537,7 +666,9 @@
   }
 
   function ocrChunk(chunk, lesson, depth) {
-    return API.bookAI("ocr", {
+    var head = "بنستخرج نص " + (lesson.title || "الدرس") + " (" + pageSpan(chunk) + ")";
+    setMsg(head);
+    return aiCall("ocr", {
       term: S.term,
       book_title: S.title,
       grade: gradeName(),
@@ -545,7 +676,7 @@
       pages: chunk.map(function (p) { return { n: p.n, image: p.image }; }),
       page_from: chunk[0].n,
       page_to: chunk[chunk.length - 1].n
-    }).then(function (r) {
+    }, head).then(function (r) {
       if (r && r.ok === false) {
         if (r.retry_split) return splitOcr(chunk, lesson, depth, r.error);
         throw new Error(r.error || "استخراج النص وقف");
@@ -660,26 +791,33 @@
     S.busy = true;
     var btn = document.getElementById("bkOcrAll");
     if (btn) { btn.disabled = true; btn.textContent = "بنستخرج…"; }
-    var filled = 0, blank = 0, failed = 0;
+    var filled = 0, blank = 0, failed = 0, stopped = false;
     var chain = Promise.resolve();
     todo.forEach(function (x, i) {
       chain = chain.then(function () {
+        if (stopped) return null;
         setMsg("بنستخرج نص الدرس " + (i + 1) + " من " + todo.length + ": " + (x.l.title || ""));
         paintOcrProg("بنستخرج " + (i + 1) + " من " + todo.length);
         return ocrLesson(x.ci, x.li).then(function (len) {
           if (len > 0) filled++;
           else if (len === 0) blank++;
           else failed++;
-        }).catch(function () { failed++; });
+        }).catch(function (e) {
+          /* الحد قفل: بنحفظ اللي اتكتب وبنكمّل عليه لما يدوس تاني */
+          if (e && e.rate) { stopped = true; return null; }
+          failed++;
+        });
       });
     });
     return chain.then(function () {
       endOcr();
       drawTree();
       refreshOcrPanel();
-      var msg = "خلص: اتكتب نص " + (filled === 1 ? "درس واحد" : filled + " دروس");
+      var msg = (stopped ? "وقفنا عند حد الاستخدام. اتكتب نص " : "خلص: اتكتب نص ") +
+        (filled === 1 ? "درس واحد" : filled + " دروس");
       if (blank) msg += " · " + (blank === 1 ? "درس واحد" : blank + " دروس") + " مفيش فيهم نص مقروء";
       if (failed) msg += " · " + (failed === 1 ? "درس واحد" : failed + " دروس") + " مشيوا بخطأ";
+      if (stopped) msg += " · دوس «استخرج» تاني بعد شوية وهو بيكمّل من الدروس اللي فاضلة";
       paintOcrProg(msg);
       toast(msg);
     });
@@ -693,6 +831,7 @@
       S.chapters.reduce(function (a, c) { return a + (c.lessons || []).length; }, 0) + " درس</span></div>" +
       '<span class="bk-pill ok">مراجعة قبل الإدخال</span></div>' +
       coverageHtml() +
+      stopHtml() +
       ocrPanelHtml() +
       '<p class="small muted" style="margin-bottom:10px">عدّل أي اسم، احذف أو ضيف، وبعد كده اعتمد. مفيش حاجة بتتكتب في المنصة غير لما تدوس «اعتماد وإدخال».</p>' +
       '<div id="bkTree"></div>' +
@@ -708,6 +847,8 @@
     document.getElementById("bkApply").onclick = function () { collectTree(); apply(); };
     var oa = document.getElementById("bkOcrAll");
     if (oa) oa.onclick = ocrAll;
+    var rb = document.getElementById("bkResume");
+    if (rb) rb.onclick = function () { resumeAnalyse(rb); };
     refreshOcrPanel();
   }
 
@@ -737,6 +878,22 @@
       "</div>";
   }
 
+  /* التحليل اللي وقف في النص: الفصول اللي اتقرأت محفوظة، والزرار بيكمّل من
+     الدفعة اللي وقفت — مش بيعيد الكتاب من الأول. */
+  function stopHtml() {
+    if (!S.stop) return "";
+    var left = Math.max(0, (S.chunksTotal || 0) - (S.stop.idx + 1));
+    var why = (S.stop.err && S.stop.err.rate)
+      ? "حد استخدام Gemini قفل"
+      : ((S.stop.err && S.stop.err.message) || "التحليل وقف");
+    return '<div class="small" style="background:var(--card-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px;line-height:1.9">' +
+      "التحليل وقف عند الدفعة <b>" + (S.stop.idx + 1) + "</b> من " + (S.chunksTotal || "?") +
+      " (" + esc(why) + "). الفصول اللي فوق هي اللي اتقرأت لحد هنا، وفاضل " +
+      (left === 1 ? "دفعة واحدة" : left + " دفعة") + "." +
+      '<button class="btn btn-ghost btn-block" id="bkResume" style="margin-top:8px">كمّل تحليل الصفحات الباقية</button>' +
+      "</div>";
+  }
+
   /* كام صفحة اتقرأت وكام دفعة وكام درس رجعت من كل دفعة — عشان تشوف بنفسك
      لو التحليل فوّت حاجة قبل ما تعتمد. */
   function coverageHtml() {
@@ -746,7 +903,9 @@
     var pages = stats.reduce(function (a, s) { return a + s.pages; }, 0);
     var line = '<div class="small" style="background:var(--card-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px;line-height:1.9">' +
       'التحليل قرا <b>' + pages + '</b> صفحة من ' + (S.pageCount || pages) +
-      ' · <b>' + stats.length + '</b> نداء · رجّع <b>' + lessons + '</b> درس</div>';
+      ' · <b>' + stats.length + '</b> نداء · رجّع <b>' + lessons + '</b> درس' +
+      (S.stop ? ' · <b style="color:#c0392b">وقف عند الدفعة ' + (S.stop.idx + 1) + '</b>' : "") +
+      '</div>';
     if (stats.length > 1) {
       line += '<details class="small muted" style="margin-bottom:10px"><summary>تفاصيل النداءات</summary>' +
         stats.map(function (s) {
@@ -974,9 +1133,13 @@
       normTitle: normTitle, mergeChapter: mergeChapter, mergeOrphans: mergeOrphans,
       addLessons: addLessons, attachBodies: attachBodies, buildChunks: buildChunks,
       pageSpan: pageSpan, aiStructure: aiStructure,
+      paceWaitMs: paceWaitMs, aiCall: aiCall,
+      callStarts: function () { return callStarts; },
+      pace: { gap: PACE_GAP_MS, max: PACE_MAX_IN_WINDOW, window: PACE_WINDOW_MS },
       rangeOf: rangeOf, imagePagesIn: imagePagesIn, needsText: needsText,
       chunkImages: chunkImages, ocrLesson: ocrLesson, ocrAll: ocrAll,
       lessonsWithImages: lessonsWithImages, noBodyCount: noBodyCount, S: S
     }
   };
 })();
+

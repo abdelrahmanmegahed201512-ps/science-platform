@@ -12,7 +12,10 @@
 //  جدول ai_config — ومش بيوصل للمتصفح في أي حالة. للمدرس بس.
 //
 //  النسخة دي = نسخة إعادة المحاولة والتبديل بين الموديلات زي ما هي،
-//  + إصلاح تغطية الاستيراد (الفصول والدروس اللي كانت بتضيع).
+//  + إصلاح تغطية الاستيراد (الفصول والدروس اللي كانت بتضيع)
+//  + تنظيم حد الاستخدام: 429 بيحوّل على الموديل اللي بعده على طول،
+//    ومدة الانتظار بتتقري من جسم الرد (RetryInfo) وبتترجع للعميل في
+//    retry_after عشان يستنى ويعيد نفس الدفعة بدل ما يبدأ الكتاب من الأول.
 // =========================================================
 
 const SB_URL = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
@@ -42,24 +45,105 @@ function geminiUrl(model) {
 
 //  إعادة المحاولة: ٣ محاولات على نفس الموديل، وبعدها الموديل اللي بعده.
 const BUSY = "موديل الذكاء الاصطناعي مشغول دلوقتي (ضغط على الخدمة). جرّب تاني بعد دقيقة.";
-const QUOTA = "حد Gemini المجاني وصل حده دلوقتي. جرّب بعد شوية.";
+const QUOTA = "حد Gemini المجاني قفل دلوقتي. بنستنى المدة اللي جوجل طالبها ونكمّل.";
 const MAX_TRIES = 3;
 const BACKOFF_MS = [1000, 3000, 7000];
 const WAIT_CAP_MS = 15000;
 const DEADLINE_MS = 45000;
+const COOL_CAP_MS = 120000;
+const RETRY_CAP_S = 300;
+
+/* حد Gemini المجاني بيتحسب لكل موديل في الدقيقة. لما موديل يرجع 429 بنحطه
+   في تبريد بالمدة اللي جوجل بيقولها، وبنكمّل على الموديل اللي بعده على طول
+   بدل ما نعيد على نفس الموديل ونحرق المحاولات. التبريد بيخلص لوحده، فأول
+   دفعة بعد كده بترجع للأساسي. */
+const COOLDOWN: { [k: string]: number } = {};
+let LAST_RETRY_S = 15;
 
 function sleep(ms) {
   return new Promise(function (r) { setTimeout(r, ms); });
 }
 
-function retryAfterMs(res) {
-  const h = res.headers.get("retry-after");
-  if (!h) return 0;
-  const s = Number(h);
-  if (isFinite(s) && s > 0) return Math.min(s * 1000, WAIT_CAP_MS);
-  const at = Date.parse(h);
-  if (!isNaN(at)) return Math.max(0, Math.min(at - Date.now(), WAIT_CAP_MS));
-  return 0;
+/* جوجل بيبعت مدة الانتظار في جسم الرد نفسه (RetryInfo.retryDelay زي
+   «10.94560125s») وفي نص الرسالة كمان («Please retry in 10.9s»).
+   الهيدر لوحده مش كفاية — أغلب ردود 429 مش بتحطّه أصلًا. */
+function parseDelay(v) {
+  if (v == null) return 0;
+  if (typeof v === "number") return v > 1000 ? v : v * 1000;
+  const m = String(v).match(/([\d.]+)\s*(ms|s)?/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1]);
+  if (!isFinite(n) || n <= 0) return 0;
+  return String(m[2] || "s").toLowerCase() === "ms" ? n : n * 1000;
+}
+
+function delayFromBody(data, msg) {
+  let ms = 0;
+  const det = data && data.error && data.error.details;
+  if (Array.isArray(det)) {
+    det.forEach(function (d) {
+      const v = parseDelay(d && (d.retryDelay != null ? d.retryDelay : d.retry_delay));
+      if (v > ms) ms = v;
+    });
+  }
+  const m = String(msg || "").match(/retry(?:\s+again)?\s+in\s+([\d.]+)\s*s/i);
+  if (m) {
+    const v = parseFloat(m[1]) * 1000;
+    if (isFinite(v) && v > ms) ms = v;
+  }
+  return ms;
+}
+
+function retryAfterMs(res, data, msg) {
+  let ms = 0;
+  const h = res && res.headers ? res.headers.get("retry-after") : "";
+  if (h) {
+    const s = Number(h);
+    if (isFinite(s) && s > 0) ms = s * 1000;
+    else {
+      const at = Date.parse(h);
+      if (!isNaN(at)) ms = Math.max(0, at - Date.now());
+    }
+  }
+  const b = delayFromBody(data, msg);
+  return Math.max(ms, b);
+}
+
+/* تبريد الموديل: مدة الانتظار اللي جوجل طالبها، بحد أقصى عشان لو الحد يومي */
+function cool(model, ms) {
+  const w = Math.min(Math.max(ms || 0, 1000), COOL_CAP_MS);
+  const until = Date.now() + w;
+  if (until > (COOLDOWN[model] || 0)) COOLDOWN[model] = until;
+  return w;
+}
+
+function waitLeft(model) {
+  return Math.max(0, (COOLDOWN[model] || 0) - Date.now());
+}
+
+/* ترتيب الموديلات: الشغال الأول (الأساسي في الأول)، والمقفول آخره */
+function modelOrder() {
+  const free: string[] = [];
+  const hot: string[] = [];
+  MODEL_CHAIN.forEach(function (m) { (waitLeft(m) ? hot : free).push(m); });
+  hot.sort(function (a, b) { return waitLeft(a) - waitLeft(b); });
+  return free.concat(hot);
+}
+
+/* أقل مدة يستنىها العميل لحد ما أي موديل يفضى */
+function quotaWaitS() {
+  const left = MODEL_CHAIN.map(waitLeft).filter(function (n) { return n > 0; });
+  const ms = left.length ? Math.min.apply(null, left) : LAST_RETRY_S * 1000;
+  return Math.max(5, Math.min(Math.ceil(ms / 1000), RETRY_CAP_S));
+}
+
+function quotaError() {
+  const e: any = new Error(QUOTA);
+  e.status = 429;
+  e.reason = "quota";
+  e.code = "rate_limited";
+  e.retry_after = quotaWaitS();
+  return e;
 }
 
 function isBusy(status, msg) {
@@ -186,16 +270,25 @@ async function gemini(key, prompt, images, opts) {
   const startedAt = Date.now();
   let lastStatus = 0;
   let lastMsg = "";
+  let sawQuota = false;
 
-  for (let m = 0; m < MODEL_CHAIN.length; m++) {
+  /* كل الموديلات في التبريد؟ مفيش فايدة نبعت دلوقتي — بنقول للعميل يستنى
+     قد إيه ويرجع بنفس الدفعة بدل ما التحليل كله يفشل. */
+  const order = modelOrder();
+  if (!order.some(function (m) { return waitLeft(m) === 0; })) throw quotaError();
+
+  for (let m = 0; m < order.length; m++) {
+    const model = order[m];
+    if (waitLeft(model) > 0) continue;
     // عدّى وقت كفاية؟ نوقف ونقول للمدرس إن الموديل مشغول بدل ما الطلب يعلّق
     if (m > 0 && Date.now() - startedAt > DEADLINE_MS) break;
-    const url = geminiUrl(MODEL_CHAIN[m]) + "?key=" + encodeURIComponent(key);
+    const url = geminiUrl(model) + "?key=" + encodeURIComponent(key);
+    let nextModel = false;
 
     for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
       if (attempt > 1 && Date.now() - startedAt > DEADLINE_MS) break;
-      let res = null;
-      let data = null;
+      let res: any = null;
+      let data: any = null;
       let netErr = "";
       try {
         res = await fetch(url, {
@@ -226,7 +319,7 @@ async function gemini(key, prompt, images, opts) {
           throw Object.assign(new Error("رد الموديل اتقطع قبل ما يخلص"), { code: "truncated" });
         }
         if (rep.text) {
-          LAST_MODEL = MODEL_CHAIN[m];
+          LAST_MODEL = model;
           return o.raw ? { text: rep.text } : parseReply(rep.text);
         }
         // رد فاضي: بنعيد المحاولة زي الضغط
@@ -244,6 +337,28 @@ async function gemini(key, prompt, images, opts) {
       lastStatus = status;
       lastMsg = msg;
 
+      /* ٤٢٩ = الحد خلص على الموديل ده، والحد لكل موديل لوحده. بنقرا مدة
+         الانتظار من جسم الرد (RetryInfo) أو من نص الرسالة، بنحط الموديل في
+         تبريد، وبنكمّل على الموديل اللي بعده على طول — مش بنعيد على نفس
+         الموديل ونحرق المحاولات والمهلة. */
+      if (status === 429) {
+        const wait = retryAfterMs(res, data, msg);
+        LAST_RETRY_S = Math.max(5, Math.ceil((wait || 60000) / 1000));
+        cool(model, wait || 60000);
+        sawQuota = true;
+        /* موديل واحد بس في السلسلة (GEMINI_MODEL متسجل): نستنى المدة اللي
+           جوجل طالبها ونعيد هنا بدل ما نرجع فاضي. لو فيه موديلات تانية
+           بنحول عليها على طول، ولو كلهم مقفولين بنرجع للعميل يستنى ويعيد
+           نفس الدفعة — أسرع من إننا نستنى جوه الطلب. */
+        const single = order.length === 1;
+        if (single && attempt < MAX_TRIES) {
+          const w = Math.min(Math.max(wait || 1500, 1500), WAIT_CAP_MS);
+          if (Date.now() - startedAt + w < DEADLINE_MS) { await sleep(w); continue; }
+        }
+        nextModel = true;
+        break;
+      }
+
       // الاسم مش موجود عند جوجل → اللي بعده على طول من غير انتظار
       if (isMissingModel(status, msg)) break;
       // الطلب أكبر من اللي الموديل يقبله: إعادة المحاولة مش هتفيد، لازم الصفحات تتقسم
@@ -251,13 +366,15 @@ async function gemini(key, prompt, images, opts) {
       // مشكلة مش مؤقتة (مفتاح مرفوض، طلب غلط): مفيش فايدة في إعادة المحاولة
       if (!isBusy(status, msg)) throw Object.assign(new Error(msg), { status: status });
       if (attempt < MAX_TRIES && Date.now() - startedAt < DEADLINE_MS) {
-        await sleep(waitMs(attempt, retryAfterMs(res)));
+        await sleep(waitMs(attempt, retryAfterMs(res, data, msg)));
         continue;
       }
       break;
     }
+    if (nextModel) continue;
   }
 
+  if (sawQuota) throw quotaError();
   if (lastStatus === 0 && lastMsg === "empty reply") throw new Error("الذكاء الاصطناعي رجّع رد فاضي");
   throw busyError(lastStatus, lastMsg);
 }
@@ -502,12 +619,16 @@ Deno.serve(async (req) => {
     /* الرد المقطوع أو الطلب الكبير: العميل بيقسّم الصفحات نصين ويعيد، فمش خطأ للمدرس */
     const code = String((e && e.code) || "");
     const split = code === "truncated" || code === "too_large" || code === "bad_json";
-    const busy = String((e && e.reason) || "") === "overloaded" || String((e && e.reason) || "") === "quota";
+    const quota = code === "rate_limited" || String((e && e.reason) || "") === "quota";
+    const busy = String((e && e.reason) || "") === "overloaded";
     return json({
       ok: false,
       error: String((e && e.message) || e),
-      code: code,
+      code: code || (quota ? "rate_limited" : ""),
+      /* العميل بيستنى المدة دي ويعيد نفس الدفعة، مش الكتاب من الأول */
+      retry_after: quota ? ((e as any).retry_after || 15) : 0,
       retry_split: split
-    }, split || busy ? 200 : 500);
+    }, split || busy || quota ? 200 : 500);
   }
 });
+
