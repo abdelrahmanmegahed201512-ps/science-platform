@@ -251,6 +251,69 @@
     }).catch(fail);
   }
 
+  /* ---------------- صندوق «اسأل عن الدرس» ---------------- */
+  var ASK = { history: [], busy: false, remaining: null, lessonId: null };
+
+  function askCardHtml() {
+    var left = ASK.remaining != null ? "متبقي " + ASK.remaining + " سؤال النهاردة" : "";
+    return '<div class="ask-card">' +
+      '<div class="ask-head"><span class="ask-ico">' + icon("pen", 17) + "</span><b>اسأل عن الدرس</b>" +
+      '<span class="ask-left" id="askLeft">' + esc(left) + "</span></div>" +
+      '<p class="small muted">اكتب سؤالك عن الدرس، والمساعد هيرد عليك بالعربي على قد صفك.</p>' +
+      '<div class="ask-log" id="askLog"></div>' +
+      '<div class="ask-form"><textarea id="askBox" rows="2" placeholder="مثال: إيه الفرق بين التنفس والتمثيل الضوئي؟"></textarea>' +
+      '<button class="btn btn-primary" id="askSend">اسأل</button></div></div>';
+  }
+
+  function bindAsk(lessonId) {
+    var box = document.getElementById("askBox");
+    var btn = document.getElementById("askSend");
+    var log = document.getElementById("askLog");
+    if (!box || !btn || !log) return;
+    if (ASK.lessonId !== lessonId) { ASK.history = []; ASK.lessonId = lessonId; }
+
+    function push(cls, text) {
+      var d = document.createElement("div");
+      d.className = "ask-msg " + cls;
+      d.textContent = text;
+      log.appendChild(d);
+      log.scrollTop = log.scrollHeight;
+      return d;
+    }
+
+    function send() {
+      var q = box.value.trim();
+      if (!q || ASK.busy) return;
+      ASK.busy = true;
+      btn.disabled = true;
+      box.value = "";
+      push("me", q);
+      var wait = push("ai waiting", "بيفكر…");
+      API.askAI(lessonId, q, ASK.history).then(function (r) {
+        if (wait.parentNode) wait.remove();
+        push("ai", r.answer || "");
+        ASK.history.push({ role: "user", text: q }, { role: "model", text: r.answer || "" });
+        ASK.history = ASK.history.slice(-6);
+        if (r.remaining != null) {
+          ASK.remaining = r.remaining;
+          var l = document.getElementById("askLeft");
+          if (l) l.textContent = "متبقي " + r.remaining + " سؤال النهاردة";
+        }
+      }).catch(function (e) {
+        if (wait.parentNode) wait.remove();
+        push("ai err", (e && e.message) ? e.message : "حصلت مشكلة، جرّب تاني");
+      }).then(function () {
+        ASK.busy = false;
+        btn.disabled = false;
+      });
+    }
+
+    btn.onclick = send;
+    box.onkeydown = function (e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    };
+  }
+
   /* ---------------- الدرس ---------------- */
   function videoBlock(lesson) {
     var id = ytId(lesson.youtube_url);
@@ -306,10 +369,12 @@
             '<p>امتحان قصير على الدرس، بيتصحح فورًا وتشوف نتيجتك والإجابات الصح.</p>' +
             '<button class="btn btn-accent btn-block" data-go="#/lesson/' + esc(l.id) + '/quiz">ابدأ الامتحان</button></div>';
         }
+        if (ME.kind === "student" && ME.status === "active") html += askCardHtml();
         html += '<div class="foot">بالتوفيق في المذاكرة</div>';
         view.innerHTML = html;
         bindGo();
         hydrateVideo();
+        bindAsk(l.id);
         view.querySelectorAll("[data-file]").forEach(function (el) {
           el.onclick = function () { openFile(files[+el.getAttribute("data-file")]); };
         });

@@ -177,6 +177,7 @@
       html += '<div class="section" style="margin-top:16px"><div class="grid-2">' +
         tile("book", "إدارة المحتوى", "مراحل ← صفوف ← وحدات ← دروس", "#/stages") +
         tile("users", "الطلبة", students.length + " حساب · أكواد واشتراكات", "#/students") +
+        tile("pen", "المساعد", "امتحانات · مذكرات · شهادات", "#/assistant") +
         tile("gear", "إعدادات الصفحة", "الاسم ورقم الدفع والعلامة المائية", "#/settings") +
         tile("palette", "المظهر", "لون المنصة والوضع الليلي", "#/themes") +
         tile("globe", "الموقع للطلبة", "افتح الصفحة الرئيسية", "index.html") +
@@ -747,8 +748,15 @@
         '<div class="field"><label>وضوح العلامة — <b id="wmVal">' + (s.watermark_opacity != null ? s.watermark_opacity : 16) + "%</b></label>" +
         '<input type="range" id="wmRange" min="5" max="60" step="1" value="' + (s.watermark_opacity != null ? s.watermark_opacity : 16) + '"></div>' +
         '<div class="hint">٥٪ خفيفة جدًا · ١٦٪ الافتراضي · فوق ٣٥٪ ممكن تشوّش القراءة.</div>' +
+        "</div></div>" +
+
+        '<div class="section" style="margin-top:14px"><div class="form-card">' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">المساعد الذكي</h2>' +
+        '<p class="small muted" style="margin-bottom:12px">امتحانات ومذكرات وشهادات، وسؤال الطالب جوه الدرس. المفتاح بيتخزن في قاعدة البيانات ومش بيوصل لمتصفح الطالب في أي حالة.</p>' +
+        '<div id="aiSettings">' + loadingHtml() + "</div>" +
         "</div></div>";
       view.innerHTML = html;
+      fillAISettings();
       document.getElementById("saveSettings").onclick = function () {
         var btn = this;
         btn.disabled = true;
@@ -1212,6 +1220,432 @@
     });
   }
 
+  /* =========================================================
+     المساعد الذكي — امتحان · مذكرة شرح · شهادة تقدير
+     ========================================================= */
+  var AI = {
+    tab: "exam",
+    grades: [], lessons: [], students: [],
+    exam: null, memo: null, cert: null,
+    examTypes: { mcq: true, truefalse: true, essay: false },
+    busy: false
+  };
+
+  function printCtx() {
+    var cs = getComputedStyle(document.documentElement);
+    return {
+      site: (settings && settings.site_title) || "منصة التميز في العلوم",
+      teacher: (settings && settings.teacher_name) || "د. عبد الرحمن مجاهد",
+      headline: (settings && settings.headline) || "مدرس العلوم",
+      brand: (cs.getPropertyValue("--brand") || "#0d9488").trim(),
+      brandDark: (cs.getPropertyValue("--brand-dark") || "#0f766e").trim()
+    };
+  }
+
+  function gradeOptions(sel) {
+    return AI.grades.map(function (g) {
+      return '<option value="' + esc(g.id) + '"' + (String(sel) === String(g.id) ? " selected" : "") + ">" +
+        esc(g.name) + "</option>";
+    }).join("");
+  }
+
+  function lessonOptions(sel) {
+    if (!AI.lessons.length) return '<option value="">— اكتب الموضوع تحت —</option>';
+    return '<option value="">— اختر الدرس —</option>' + AI.lessons.map(function (l) {
+      return '<option value="' + esc(l.title) + '"' + (sel === l.title ? " selected" : "") + ">" + esc(l.title) + "</option>";
+    }).join("");
+  }
+
+  function screenAssistant(tab) {
+    AI.tab = tab || AI.tab || "exam";
+    setTop("المساعد", "امتحانات · مذكرات · شهادات", "#/");
+    view.innerHTML = loadingHtml();
+    Promise.all([API.listGrades(), API.listStudents()]).then(function (r) {
+      AI.grades = r[0] || [];
+      AI.students = r[1] || [];
+      var first = AI.grades[0];
+      return (first ? API.listLessons(first.id) : Promise.resolve([])).then(function (ls) {
+        AI.lessons = ls || [];
+        drawAssistant();
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">حصلت مشكلة: ' + esc(errMsg(e)) + "</div>";
+    });
+  }
+
+  function drawAssistant() {
+    var t = AI.tab;
+    var tabs = '<div class="tabs">' +
+      '<button class="tab' + (t === "exam" ? " active" : "") + '" data-aitab="exam">امتحان</button>' +
+      '<button class="tab' + (t === "memo" ? " active" : "") + '" data-aitab="memo">مذكرة شرح</button>' +
+      '<button class="tab' + (t === "cert" ? " active" : "") + '" data-aitab="cert">شهادة تقدير</button>' +
+      "</div>";
+    var body = t === "memo" ? memoTabHtml() : t === "cert" ? certTabHtml() : examTabHtml();
+    view.innerHTML = '<div class="section" style="padding-top:16px">' + tabs + body + "</div>";
+    bindAssistant();
+  }
+
+  function examTabHtml() {
+    var types = [["mcq", "اختيار من متعدد"], ["truefalse", "صح وخطأ"], ["essay", "مقالي"]];
+    var html = '<div class="form-card">' +
+      '<div class="field"><label>الصف / المرحلة</label><select id="aiGrade">' + gradeOptions() + "</select></div>" +
+      '<div class="field"><label>الدرس</label><select id="aiLesson">' + lessonOptions() + "</select></div>" +
+      '<div class="field"><label>أو اكتب موضوع الدرس</label><input type="text" id="aiTopic" placeholder="مثال: التمثيل الضوئي"></div>' +
+      '<div class="field-row"><div class="field"><label>عدد الأسئلة</label>' +
+      '<input type="number" id="aiCount" min="3" max="20" step="1" value="10" dir="ltr"></div>' +
+      '<div class="field"><label>الصعوبة</label><select id="aiDiff">' +
+      '<option value="easy">سهل</option><option value="medium" selected>متوسط</option>' +
+      '<option value="hard">متقدم</option></select></div></div>' +
+      '<div class="field"><label>أنواع الأسئلة</label><div class="chips" style="padding:0">' +
+      types.map(function (x) {
+        return '<button type="button" class="chip' + (AI.examTypes[x[0]] ? " on" : "") + '" data-qtype="' + x[0] + '">' + x[1] + "</button>";
+      }).join("") + "</div></div>" +
+      '<button class="btn btn-primary btn-block" id="aiGenExam">توليد الامتحان</button>' +
+      '<div class="hint" style="margin-top:10px">الامتحان بيتولد بنموذج إجابة، وتقدر تطبعه أو تحفظه PDF باسم المنصة واسمك.</div>' +
+      "</div>";
+    if (AI.exam) html += examPreviewHtml(AI.exam);
+    return html;
+  }
+
+  function examPreviewHtml(ex) {
+    var qs = ex.questions || [];
+    var total = qs.reduce(function (s, q) { return s + (Number(q.points) > 0 ? Number(q.points) : 1); }, 0);
+    var html = '<div class="form-card" style="margin-top:14px">' +
+      '<div class="ai-res-head"><b>' + esc(ex.title || "الامتحان") + "</b>" +
+      '<span class="pill">' + qs.length + " سؤال · " + total + " درجة</span></div>";
+    qs.forEach(function (q, i) {
+      html += '<div class="ai-q"><div class="ai-q-t"><span class="n">' + (i + 1) + "</span>" + esc(q.text) + "</div>";
+      if (q.type === "mcq" && q.options) {
+        html += '<div class="ai-opts">' + q.options.map(function (o) {
+          var right = String(o).trim() === String(q.answer || "").trim();
+          return '<span class="ai-opt' + (right ? " right" : "") + '">' + esc(o) + "</span>";
+        }).join("") + "</div>";
+      } else if (q.type === "truefalse") {
+        html += '<div class="ai-opts"><span class="ai-opt right">' + esc(q.answer) + "</span></div>";
+      } else {
+        html += '<div class="ai-ans">' + esc(q.answer) + "</div>";
+      }
+      html += "</div>";
+    });
+    html += '<div class="form-actions" style="display:flex;gap:8px;margin-top:12px">' +
+      '<button class="btn btn-primary" id="aiPrintExam" style="flex:1">طباعة الامتحان</button>' +
+      '<button class="btn btn-ghost" id="aiPrintKey" style="flex:1">نموذج الإجابة</button></div>' +
+      "</div>";
+    return html;
+  }
+
+  function memoTabHtml() {
+    var html = '<div class="form-card">' +
+      '<div class="field"><label>الصف / المرحلة</label><select id="aiGradeM">' + gradeOptions() + "</select></div>" +
+      '<div class="field"><label>الدرس</label><select id="aiLessonM">' + lessonOptions() + "</select></div>" +
+      '<div class="field"><label>أو اكتب الموضوع</label><input type="text" id="aiTopicM" placeholder="مثال: دورة الماء في الطبيعة"></div>' +
+      '<div class="field"><label>طول المذكرة</label><select id="aiLen">' +
+      '<option value="short">مختصرة</option><option value="medium" selected>متوسطة</option>' +
+      '<option value="long">مفصلة</option></select></div>' +
+      '<button class="btn btn-primary btn-block" id="aiGenMemo">توليد المذكرة</button>' +
+      '<div class="hint" style="margin-top:10px">المذكرة بتطلع بعنوان وأهداف وشرح مقسم وأمثلة وأسئلة تقييم — جاهزة للطباعة.</div>' +
+      "</div>";
+    if (AI.memo) html += memoPreviewHtml(AI.memo);
+    return html;
+  }
+
+  function memoPreviewHtml(m) {
+    var html = '<div class="form-card" style="margin-top:14px">' +
+      '<div class="ai-res-head"><b>' + esc(m.title || "المذكرة") + '</b><span class="pill">مذكرة شرح</span></div>';
+    if (m.objectives && m.objectives.length) {
+      html += '<div class="ai-sub">الأهداف</div><ul class="ai-list">' +
+        m.objectives.map(function (o) { return "<li>" + esc(o) + "</li>"; }).join("") + "</ul>";
+    }
+    (m.sections || []).forEach(function (s) {
+      html += '<div class="ai-sec"><b>' + esc(s.heading || "") + "</b><p>" + esc(s.body || "") + "</p></div>";
+    });
+    if (m.examples && m.examples.length) {
+      html += '<div class="ai-sub">أمثلة</div><ul class="ai-list">' +
+        m.examples.map(function (e) { return "<li>" + esc(e) + "</li>"; }).join("") + "</ul>";
+    }
+    if (m.quick_questions && m.quick_questions.length) {
+      html += '<div class="ai-sub">أسئلة سريعة</div>' + m.quick_questions.map(function (q, i) {
+        return '<div class="ai-qa"><b>' + (i + 1) + ". " + esc(q.q) + '</b><span>' + esc(q.a) + "</span></div>";
+      }).join("");
+    }
+    html += '<div class="form-actions" style="margin-top:12px">' +
+      '<button class="btn btn-primary btn-block" id="aiPrintMemo">طباعة المذكرة</button></div></div>';
+    return html;
+  }
+
+  function certTabHtml() {
+    var today = new Date();
+    var iso = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-" + String(today.getDate()).padStart(2, "0");
+    var d = AI.cert || {};
+    var html = '<div class="form-card">' +
+      '<div class="field"><label>اسم الطالب</label><input type="text" id="aiCertName" list="aiStudents" value="' + esc(d.name || "") + '" placeholder="اكتب اسم الطالب">' +
+      '<datalist id="aiStudents">' + AI.students.map(function (s) {
+        return '<option value="' + esc(s.full_name) + '"></option>';
+      }).join("") + "</datalist></div>" +
+      '<div class="field-row"><div class="field"><label>الصف</label><input type="text" id="aiCertGrade" value="' + esc(d.grade || "") + '" placeholder="الصف الثاني الإعدادي"></div>' +
+      '<div class="field"><label>المركز / الترتيب (اختياري)</label><input type="text" id="aiCertRank" value="' + esc(d.rank || "") + '" placeholder="المركز الأول"></div></div>' +
+      '<div class="field"><label>سبب التكريم</label><textarea id="aiCertReason" placeholder="تقديرًا لـ ...">' +
+      esc(d.reason || "تقديرًا لاجتهاده وتفوقه في مادة العلوم، وحصوله على الدرجة النهائية في امتحان الشهر.") + "</textarea></div>" +
+      '<div class="field"><label>التاريخ</label><input type="date" id="aiCertDate" dir="ltr" value="' + esc(d.date || iso) + '"></div>' +
+      '<button class="btn btn-primary btn-block" id="aiMakeCert">معاينة الشهادة</button>' +
+      '<div class="hint" style="margin-top:10px">الشهادة مقاس A4 عرضي، جاهزة للطباعة أو الحفظ PDF.</div>' +
+      "</div>";
+    if (AI.cert) {
+      html += '<div class="form-card" style="margin-top:14px"><div class="ai-res-head"><b>معاينة الشهادة</b>' +
+        '<span class="pill">A4 عرضي</span></div>' +
+        '<div class="cert-preview" id="certPreview"></div>' +
+        '<div class="form-actions" style="margin-top:12px">' +
+        '<button class="btn btn-primary btn-block" id="aiPrintCert">طباعة الشهادة</button></div></div>';
+    }
+    return html;
+  }
+
+  function bindAssistant() {
+    view.querySelectorAll("[data-aitab]").forEach(function (b) {
+      b.onclick = function () {
+        var t = b.getAttribute("data-aitab");
+        if (t === AI.tab) return;
+        AI.tab = t;
+        drawAssistant();
+      };
+    });
+
+    var gsel = document.getElementById("aiGrade") || document.getElementById("aiGradeM");
+    if (gsel) {
+      gsel.onchange = function () {
+        var id = this.value;
+        API.listLessons(id).then(function (ls) {
+          AI.lessons = ls || [];
+          var lsel = document.getElementById("aiLesson") || document.getElementById("aiLessonM");
+          if (lsel) lsel.innerHTML = lessonOptions();
+        }).catch(function () {});
+      };
+    }
+
+    view.querySelectorAll("[data-qtype]").forEach(function (c) {
+      c.onclick = function () {
+        var k = c.getAttribute("data-qtype");
+        AI.examTypes[k] = !AI.examTypes[k];
+        c.classList.toggle("on", AI.examTypes[k]);
+      };
+    });
+
+    var ge = document.getElementById("aiGenExam");
+    if (ge) ge.onclick = generateExam;
+    var gm = document.getElementById("aiGenMemo");
+    if (gm) gm.onclick = generateMemo;
+
+    var pe = document.getElementById("aiPrintExam");
+    if (pe) pe.onclick = function () {
+      if (!AI.exam) return;
+      AIPRINT.open(AIPRINT.exam(AI.exam, printCtx(), false));
+    };
+    var pk = document.getElementById("aiPrintKey");
+    if (pk) pk.onclick = function () {
+      if (!AI.exam) return;
+      AIPRINT.open(AIPRINT.exam(AI.exam, printCtx(), true));
+    };
+    var pm = document.getElementById("aiPrintMemo");
+    if (pm) pm.onclick = function () {
+      if (!AI.memo) return;
+      AIPRINT.open(AIPRINT.memo(AI.memo, printCtx()));
+    };
+
+    var mc = document.getElementById("aiMakeCert");
+    if (mc) mc.onclick = makeCert;
+    var pc = document.getElementById("aiPrintCert");
+    if (pc) pc.onclick = function () {
+      if (!AI.cert) return;
+      AIPRINT.open(AIPRINT.cert(AI.cert, printCtx()));
+    };
+    if (AI.cert && AI.tab === "cert") renderCertPreview();
+  }
+
+  function generateExam() {
+    if (AI.busy) return;
+    var gradeId = document.getElementById("aiGrade").value;
+    var g = AI.grades.filter(function (x) { return x.id === gradeId; })[0];
+    var lessonSel = document.getElementById("aiLesson").value;
+    var topic = document.getElementById("aiTopic").value.trim();
+    var lesson = lessonSel || topic;
+    if (!lesson) { toast("اختار الدرس أو اكتب الموضوع"); return; }
+    var types = Object.keys(AI.examTypes).filter(function (k) { return AI.examTypes[k]; });
+    if (!types.length) { toast("اختار نوع سؤال واحد على الأقل"); return; }
+    var count = Math.max(3, Math.min(20, Number(document.getElementById("aiCount").value) || 10));
+    var difficulty = document.getElementById("aiDiff").value;
+
+    var btn = document.getElementById("aiGenExam");
+    btn.disabled = true;
+    btn.textContent = "جاري التوليد…";
+    AI.busy = true;
+    API.aiExam({
+      grade: g ? g.name : "", lesson: lesson, count: count, types: types, difficulty: difficulty
+    }).then(function (r) {
+      AI.busy = false;
+      AI.exam = r.exam;
+      toast("الامتحان جاهز");
+      drawAssistant();
+    }).catch(function (e) {
+      AI.busy = false;
+      btn.disabled = false;
+      btn.textContent = "توليد الامتحان";
+      toast("مشكلة: " + errMsg(e));
+    });
+  }
+
+  function generateMemo() {
+    if (AI.busy) return;
+    var gradeId = document.getElementById("aiGradeM").value;
+    var g = AI.grades.filter(function (x) { return x.id === gradeId; })[0];
+    var topic = document.getElementById("aiTopicM").value.trim() || document.getElementById("aiLessonM").value;
+    if (!topic) { toast("اختار الدرس أو اكتب الموضوع"); return; }
+    var btn = document.getElementById("aiGenMemo");
+    btn.disabled = true;
+    btn.textContent = "جاري الكتابة…";
+    AI.busy = true;
+    API.aiMemo({
+      grade: g ? g.name : "", topic: topic, length: document.getElementById("aiLen").value
+    }).then(function (r) {
+      AI.busy = false;
+      AI.memo = r.memo;
+      toast("المذكرة جاهزة");
+      drawAssistant();
+    }).catch(function (e) {
+      AI.busy = false;
+      btn.disabled = false;
+      btn.textContent = "توليد المذكرة";
+      toast("مشكلة: " + errMsg(e));
+    });
+  }
+
+  function makeCert() {
+    var name = document.getElementById("aiCertName").value.trim();
+    if (!name) { toast("اكتب اسم الطالب"); return; }
+    AI.cert = {
+      name: name,
+      grade: document.getElementById("aiCertGrade").value.trim(),
+      rank: document.getElementById("aiCertRank").value.trim(),
+      reason: document.getElementById("aiCertReason").value.trim(),
+      date: document.getElementById("aiCertDate").value
+    };
+    drawAssistant();
+  }
+
+  function renderCertPreview() {
+    var box = document.getElementById("certPreview");
+    if (!box) return;
+    var html = AIPRINT.cert(AI.cert, printCtx());
+    var f = document.createElement("iframe");
+    f.setAttribute("scrolling", "no");
+    f.style.cssText = "width:1123px;height:794px;border:0;transform-origin:top right;background:#fff";
+    box.appendChild(f);
+    f.srcdoc = html;
+    function fit() {
+      var w = box.clientWidth || 320;
+      var s = w / 1123;
+      f.style.transform = "scale(" + s + ")";
+      box.style.height = Math.round(794 * s) + "px";
+    }
+    fit();
+    if (!window.__certFit) {
+      window.__certFit = true;
+      window.addEventListener("resize", function () {
+        var b2 = document.getElementById("certPreview");
+        if (!b2) return;
+        var fr = b2.querySelector("iframe");
+        if (!fr) return;
+        var sc = (b2.clientWidth || 320) / 1123;
+        fr.style.transform = "scale(" + sc + ")";
+        b2.style.height = Math.round(794 * sc) + "px";
+      });
+    }
+  }
+
+  /* ---------------- إعدادات المساعد داخل صفحة الإعدادات ---------------- */
+  function fillAISettings() {
+    var box = document.getElementById("aiSettings");
+    if (!box) return;
+    Promise.all([
+      API.aiStatus().catch(function (e) { return { ok: false, error: errMsg(e) }; }),
+      API.aiUsage().catch(function () { return null; })
+    ]).then(function (r) {
+      var st = r[0] || {};
+      var us = r[1];
+      var html = "";
+      if (st.ok === false) {
+        html += '<div class="alert-card danger" style="cursor:default"><span>' + icon("key", 18) + "</span>" +
+          esc(st.error || "تعذّر قراءة حالة المفتاح") + "</div>";
+      }
+      html += '<div class="kv"><span class="k">الحالة</span><span class="v">' +
+        (st.configured ? "المفتاح متسجل ✓ (ينتهي بـ " + esc(st.last4 || "----") + ")" : "مفيش مفتاح متسجل") +
+        "</span></div>";
+      html += '<div class="kv"><span class="k">الموديل</span><span class="v" dir="ltr" style="text-align:left">' +
+        esc(st.model || "gemini-3.5-flash-lite") + "</span></div>";
+      if (st.source) {
+        html += '<div class="kv"><span class="k">مكان المفتاح</span><span class="v">' +
+          (st.source === "secret" ? "أسرار دالة الحافة (الأفضل)" : "جدول ai_config") + "</span></div>";
+      }
+      if (us) {
+        html += '<div class="kv"><span class="k">أسئلة النهاردة</span><span class="v">' +
+          (us.total || 0) + " سؤال · حد الطالب " + (us.student_limit || 15) + " في اليوم</span></div>";
+      }
+      html += '<div class="field" style="margin-top:14px"><label>مفتاح Gemini</label>' +
+        '<input type="password" id="aiKey" dir="ltr" autocomplete="off" placeholder="AIza…">' +
+        '<div class="hint">الصقه هنا مرة واحدة واضغط «حفظ المفتاح». بيتخزن في قاعدة البيانات ومش بيظهر تاني، ' +
+        "والطالب مش بيشوفه في أي حالة. تقدر تجيبه من aistudio.google.com/apikey.</div></div>" +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+        '<button class="btn btn-primary" id="aiSaveKey">حفظ المفتاح</button>' +
+        '<button class="btn btn-ghost" id="aiTestKey">اختبار المفتاح</button>' +
+        (st.configured ? '<button class="btn btn-ghost" id="aiClearKey" style="grid-column:1/-1">حذف المفتاح</button>' : "") +
+        "</div>" +
+        '<div class="field" style="margin-top:14px"><label>حد الأسئلة اليومي للطالب</label>' +
+        '<input type="number" id="aiLimit" min="1" max="100" dir="ltr" value="' + (st.student_limit || 15) + '">' +
+        '<div class="hint">المدرس مش محدود. الحد ده بيحمي الحد المجاني بتاع Google.</div></div>' +
+        '<button class="btn btn-ghost btn-block" id="aiSaveLimit">حفظ الحد</button>';
+      box.innerHTML = html;
+
+      var sk = document.getElementById("aiSaveKey");
+      if (sk) sk.onclick = function () {
+        var v = document.getElementById("aiKey").value.trim();
+        if (!v) { toast("الصق المفتاح الأول"); return; }
+        this.disabled = true;
+        API.aiSaveKey(v).then(function () {
+          toast("تم حفظ المفتاح");
+          fillAISettings();
+        }).catch(function (e) {
+          toast("مشكلة: " + errMsg(e));
+          sk.disabled = false;
+        });
+      };
+      var tk = document.getElementById("aiTestKey");
+      if (tk) tk.onclick = function () {
+        this.disabled = true;
+        var b = this;
+        b.textContent = "جاري الاختبار…";
+        API.aiTest().then(function (r) {
+          toast("المفتاح شغال ✓ (" + (r.text || "تم") + ")");
+          b.disabled = false; b.textContent = "اختبار المفتاح";
+        }).catch(function (e) {
+          toast("مشكلة: " + errMsg(e));
+          b.disabled = false; b.textContent = "اختبار المفتاح";
+        });
+      };
+      var ck = document.getElementById("aiClearKey");
+      if (ck) ck.onclick = function () {
+        if (!confirm("تحذف مفتاح Gemini؟ المساعد هيقف لحد ما تحط مفتاح جديد.")) return;
+        API.aiClearKey().then(function () { toast("تم الحذف"); fillAISettings(); })
+          .catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+      var sl = document.getElementById("aiSaveLimit");
+      if (sl) sl.onclick = function () {
+        API.aiSaveLimit(document.getElementById("aiLimit").value).then(function () {
+          toast("تم حفظ الحد");
+          fillAISettings();
+        }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
+      };
+    });
+  }
+
   /* ---------------- التوجيه ---------------- */
   function route() {
     var h = location.hash.replace(/^#/, "") || "/";
@@ -1225,6 +1659,7 @@
     if (p[0] === "grade") return screenGrade(p[1]);
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);
+    if (p[0] === "assistant") return screenAssistant(p[1]);
     if (p[0] === "settings") return screenSettings();
     if (p[0] === "themes") return screenThemes();
     return screenHome();

@@ -514,6 +514,95 @@
     };
   }
 
+  /* ---------------- المساعد الذكي (نسخة المعاينة) ---------------- */
+  var DEMO_AI = {
+    model: "gemini-3.5-flash-lite",
+    answer: "التمثيل الضوئي هو العملية اللي النبات بيعمل بيها غذاءه بنفسه.\n" +
+      "1) النبات بياخد ماء من الجذور وثاني أكسيد الكربون من الهوا.\n" +
+      "2) ضوء الشمس بيساعد الكلوروفيل (المادة الخضراء في الورقة) إنه يحوّل الاتنين لجلوكوز.\n" +
+      "3) في الآخر بيطلع أكسجين، وده اللي إحنا بنتنفسه.\n" +
+      "يعني كل أكلة بتاكلها وكل نفس بتاخده أصله من شمس وورقة.",
+    exam: {
+      title: "امتحان درس التمثيل الضوئي",
+      instructions: "اقرأ كل سؤال بهدوء، وأجب في المساحة المخصصة. الدرجة الكلية موضحة أمام كل سؤال.",
+      questions: [
+        { type: "mcq", text: "إيه الغاز اللي النبات بياخده من الهوا عشان يعمل غذاءه؟", options: ["الأكسجين", "ثاني أكسيد الكربون", "النيتروجين", "بخار الماء"], answer: "ثاني أكسيد الكربون", points: 1 },
+        { type: "mcq", text: "المادة الخضراء اللي في الورقة اسمها إيه؟", options: ["الكلوروفيل", "الجلوكوز", "النشا", "السليلوز"], answer: "الكلوروفيل", points: 1 },
+        { type: "truefalse", text: "التمثيل الضوئي بيحصل في الضوء.", options: ["صح", "خطأ"], answer: "صح", points: 1 },
+        { type: "truefalse", text: "النبات بيطلع ثاني أكسيد الكربون في عملية التمثيل الضوئي.", options: ["صح", "خطأ"], answer: "خطأ", points: 1 },
+        { type: "essay", text: "اشرح أهمية التمثيل الضوئي للكائنات الحية.", answer: "التمثيل الضوئي بيوفر الأكسجين اللازم للتنفس والغذاء اللي بتبدأ بيه كل السلاسل الغذائية، وبيقلل ثاني أكسيد الكربون من الجو.", points: 3 }
+      ]
+    },
+    memo: {
+      title: "مذكرة شرح: التمثيل الضوئي",
+      objectives: [
+        "يعرّف الطالب التمثيل الضوئي بأسلوبه.",
+        "يحدد المتفاعلات والنواتج في العملية.",
+        "يشرح أهمية التمثيل الضوئي في حياته اليومية."
+      ],
+      sections: [
+        { heading: "إيه هو التمثيل الضوئي؟", body: "هو العملية اللي النبات الأخضر بيعمل بيها غذاءه بنفسه، باستخدام ضوء الشمس وثاني أكسيد الكربون والماء. العملية بتحصل في البلاستيدات الخضراء اللي فيها الكلوروفيل." },
+        { heading: "المتفاعلات والنواتج", body: "النبات بياخد ماء من الجذور وثاني أكسيد كربون من الهوا وطاقة من ضوء الشمس. وفي الآخر بيطلع جلوكوز (سكر) وأكسجين. المعادلة بكلمات بسيطة: ماء + ثاني أكسيد كربون + ضوء = جلوكوز + أكسجين." },
+        { heading: "ليه العملية مهمة؟", body: "لأنها مصدر الأكسجين في الجو، وأول حلقة في السلسلة الغذائية، وبتنضف الهوا من ثاني أكسيد الكربون." }
+      ],
+      examples: [
+        "نبات في إناء ماء معرّض للشمس بتظهر حواليه فقاعات أكسجين.",
+        "ورقة نبات مقطوعة من مكان مظلم بتصفر لأن التمثيل الضوئي وقف."
+      ],
+      quick_questions: [
+        { q: "إيه الغاز اللي بيتطلع من التمثيل الضوئي؟", a: "الأكسجين." },
+        { q: "فين بتحصل العملية جوه الورقة؟", a: "في البلاستيدات الخضراء." },
+        { q: "لو منعنا الضوء عن النبات هيحصل إيه؟", a: "التمثيل الضوئي بيقف، والنبات ما يقدرش يعمل غذاءه." }
+      ]
+    }
+  };
+
+  function demoAI(payload) {
+    var act = (payload && payload.action) || "";
+    if (act === "status") {
+      return Promise.resolve({ ok: true, configured: true, last4: "7K2A", source: "secret",
+        model: DEMO_AI.model, student_limit: 15 });
+    }
+    if (act === "test") return Promise.resolve({ ok: true, text: "تم", model: DEMO_AI.model });
+    if (act === "ask") {
+      return new Promise(function (res) {
+        setTimeout(function () {
+          res({ ok: true, answer: DEMO_AI.answer, remaining: 12, limit: 15, model: DEMO_AI.model });
+        }, 700);
+      });
+    }
+    if (act === "exam") {
+      return new Promise(function (res) {
+        setTimeout(function () { res({ ok: true, exam: DEMO_AI.exam, model: DEMO_AI.model }); }, 900);
+      });
+    }
+    if (act === "memo") {
+      return new Promise(function (res) {
+        setTimeout(function () { res({ ok: true, memo: DEMO_AI.memo, model: DEMO_AI.model }); }, 900);
+      });
+    }
+    return Promise.reject(new Error("طلب غير معروف"));
+  }
+
+  var DEMO_USAGE = {
+    total: 23, student_limit: 15, global_limit: 800,
+    students: [{ full_name: "أحمد محمد", n: 9 }, { full_name: "ملك سيد", n: 6 }, { full_name: "يوسف علي", n: 4 }]
+  };
+
+  /* ---------------- المساعد الذكي (النداء) ---------------- */
+  function aiURL() { return BASE + "/functions/v1/ai"; }
+
+  function callAI(payload) {
+    if (!LIVE || DEMO_ONLY) return demoAI(payload);
+    return ensureToken().then(function (token) {
+      return fetchJSON(aiURL(), {
+        method: "POST",
+        headers: { apikey: ANON, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {})
+      }, 120000);
+    });
+  }
+
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
   var API = {
     live: LIVE && !DEMO_ONLY,
@@ -849,6 +938,41 @@
       }
       demoSave();
       return Promise.resolve({ ok: true, student_id: st.id, kind: st.kind, expires_at: st.expires_at, status: demoStatus(st) });
+    },
+
+    /* --- المساعد الذكي --- */
+    askAI: function (lessonId, question, history) {
+      return callAI({ action: "ask", lesson_id: lessonId, question: question, history: history || [] });
+    },
+    aiExam: function (opts) { return callAI(Object.assign({ action: "exam" }, opts || {})); },
+    aiMemo: function (opts) { return callAI(Object.assign({ action: "memo" }, opts || {})); },
+    aiStatus: function () { return callAI({ action: "status" }); },
+    aiTest: function () { return callAI({ action: "test" }); },
+    aiUsage: function () {
+      if (LIVE && !DEMO_ONLY) return rpc("ai_usage_summary").catch(function () { return null; });
+      return Promise.resolve(DEMO_USAGE);
+    },
+    /* المفتاح بيتخزن في ai_config ومش بيترجع للمتصفح تاني */
+    aiSaveKey: function (key) {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve({ ok: true });
+      return rest("/ai_config?on_conflict=key", {
+        method: "POST",
+        body: { key: "gemini_api_key", value: String(key || "").trim() },
+        prefer: "resolution=merge-duplicates,return=minimal"
+      });
+    },
+    aiClearKey: function () {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve({ ok: true });
+      return rest("/ai_config?key=eq.gemini_api_key", { method: "DELETE" });
+    },
+    aiSaveLimit: function (n) {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve({ ok: true });
+      var v = Math.max(1, Math.min(100, Number(n) || 15));
+      return rest("/ai_config?on_conflict=key", {
+        method: "POST",
+        body: { key: "student_daily_limit", value: String(v) },
+        prefer: "resolution=merge-duplicates,return=minimal"
+      });
     },
 
     /* --- التخزين --- */
