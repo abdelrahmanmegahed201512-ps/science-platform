@@ -116,7 +116,9 @@
     palette: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="9.5" r="1.2"/><circle cx="15" cy="9.5" r="1.2"/><circle cx="9.6" cy="15" r="1.2"/><circle cx="14.6" cy="15" r="1.2"/>',
     moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
-    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5a1 1 0 0 0-1 1v8.5A1.5 1.5 0 0 0 5.5 15"/>'
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5a1 1 0 0 0-1 1v8.5A1.5 1.5 0 0 0 5.5 15"/>',
+    chat: '<path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3v-4.4A7.5 7.5 0 0 1 9.5 4h4A7.5 7.5 0 0 1 21 11.5z"/>',
+    send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>'
   };
   function icon(name, size, cls) {
     var d = ICONS[name] || "";
@@ -308,6 +310,7 @@
 
   /* ---------------- بيانات وضع المعاينة ---------------- */
   var DEMO_KEY = "edu_demo_v3";
+  var DEMO_READS_KEY = "edu_demo_reads_v1";
   var DEMO_SESSION_KEY = "edu_demo_session_v3";
   var demo = { db: null, session: null };
   try { demo.session = JSON.parse(localStorage.getItem(DEMO_SESSION_KEY) || "null"); } catch (e) { demo.session = null; }
@@ -399,6 +402,16 @@
         { id: "at2", student_id: "sd1", quiz_id: "qz1", lesson_id: "ls1", correct: 3, total: 3, created_at: nowISO(-2) },
         { id: "at3", student_id: "sd2", quiz_id: "qz1", lesson_id: "ls1", correct: 1, total: 3, created_at: nowISO(-20) }
       ],
+      messages: [
+        { id: "cm1", grade_id: "gr4", author_id: null, author_kind: "teacher", author_name: "د. عبد الرحمن مجاهد",
+          body: "أهلاً بيكم في غرفة الصف الرابع. أي سؤال في الدرس اكتبوه هنا وأنا برد عليكم.", created_at: nowISO(-26), deleted_at: null },
+        { id: "cm2", grade_id: "gr4", author_id: "sd1", author_kind: "student", author_name: "أحمد محمود",
+          body: "يا دكتور، الفرق بين الكتلة والحجم لسه مش واضح عندي.", created_at: nowISO(-25), deleted_at: null },
+        { id: "cm3", grade_id: "gr4", author_id: null, author_kind: "teacher", author_name: "د. عبد الرحمن مجاهد",
+          body: "الكتلة هي كمية المادة، والحجم هو المساحة اللي بيشغلها الجسم. جرّب كوب مية: الكتلة بالميزان والحجم بالمخبار.", created_at: nowISO(-24), deleted_at: null },
+        { id: "cm4", grade_id: "gr4", author_id: "sd2", author_kind: "student", author_name: "مريم حسن",
+          body: "شكرًا يا دكتور، كده الدرس بقى أسهل.", created_at: nowISO(-3), deleted_at: null }
+      ],
       requests: [
         { id: "rq1", student_id: null, full_name: "كريم مصطفى", grade_id: "gr4", phone: "01098765432", method: "vodafone", reference: "01098765432", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-7) },
         { id: "rq2", student_id: "sd3", full_name: "يوسف إبراهيم", grade_id: "gr5", phone: "01234567890", method: "instapay", reference: "youssef@instapay", proof_path: null, provider: "manual", status: "pending", note: null, created_at: nowISO(-20) }
@@ -411,15 +424,25 @@
     try { raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null"); } catch (e) { raw = null; }
     if (!raw || !raw.stages) { raw = demoSeed(); }
     demo.db = raw;
-    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests"].forEach(function (t) {
+    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages"].forEach(function (t) {
       if (!Array.isArray(demo.db[t])) demo.db[t] = [];
     });
     if (!demo.db.settings) demo.db.settings = demoSeed().settings;
+    if (demo.db.settings.chat_daily_limit == null) demo.db.settings.chat_daily_limit = 40;
+    if (demo.db.settings.chat_enabled == null) demo.db.settings.chat_enabled = true;
     demoSave();
     return demo.db;
   }
   function demoSave() {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(demo.db)); } catch (e) {}
+  }
+  /* قراءة من غير كتابة: لما تاب تاني يبعت رسالة، بنقرا الداتا الجديدة من غير ما نكتبها تاني */
+  function demoLoadQuiet() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null");
+      if (raw && raw.stages) demo.db = raw;
+    } catch (e) {}
+    return demo.db;
   }
   function demoReset() {
     try { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(DEMO_SESSION_KEY); } catch (e) {}
@@ -601,6 +624,141 @@
         body: JSON.stringify(payload || {})
       }, 120000);
     });
+  }
+
+  /* ---------------- غرف المحادثة (نسخة المعاينة) ----------------
+     المعاينة مش حدود أمان: في النسخة الحقيقية الصلاحيات كلها في RLS
+     على السيرفر. هنا بنحاكي نفس القواعد عشان تقدر تتفرج على الشكل
+     وتجرّب الرسايل من غير ما تعمل مشروع Supabase. */
+  function demoReads() {
+    try { return JSON.parse(localStorage.getItem(DEMO_READS_KEY) || "{}") || {}; }
+    catch (e) { return {}; }
+  }
+  function demoReadsSave(map) {
+    try { localStorage.setItem(DEMO_READS_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+  function demoChatMe(asTeacher) {
+    if (asTeacher) {
+      return { key: "teacher", kind: "teacher", name: (demo.db.settings && demo.db.settings.teacher_name) || "المدرس", student_id: null };
+    }
+    var who = demoWho();
+    if (who.kind !== "student" && who.kind !== "parent") return null;
+    return { key: who.student_id, kind: who.kind, name: who.full_name, student_id: who.student_id, grade_id: who.grade_id };
+  }
+  function demoChatLimit() {
+    var v = Number(demo.db.settings && demo.db.settings.chat_daily_limit);
+    return (isFinite(v) && v > 0) ? v : 40;
+  }
+  function demoChatOpen() {
+    return !(demo.db.settings && demo.db.settings.chat_enabled === false);
+  }
+  function demoDayStart() {
+    var d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  function demoChatUsed(studentId) {
+    var from = demoDayStart();
+    return demo.db.messages.filter(function (m) {
+      return m.author_id === studentId && new Date(m.created_at).getTime() >= from;
+    }).length;
+  }
+  function demoChatRows(gradeId, asTeacher) {
+    demoLoadQuiet();
+    var me = demoChatMe(asTeacher);
+    var rows = demo.db.messages.filter(function (m) {
+      if (m.grade_id !== gradeId) return false;
+      if (asTeacher) return true;
+      if (!me || me.kind !== "student" || me.grade_id !== gradeId) return false;
+      return !m.deleted_at;
+    });
+    rows.sort(function (a, b) { return new Date(a.created_at) - new Date(b.created_at); });
+    return rows.slice(-120);
+  }
+  function demoChatSend(gradeId, body, asTeacher) {
+    demoLoadQuiet();
+    var text = String(body || "").trim();
+    if (!demoChatOpen()) return Promise.resolve({ ok: false, error: "الغرف مقفولة حاليًا — جرّب بعدين" });
+    if (!text) return Promise.resolve({ ok: false, error: "اكتب رسالة الأول" });
+    if (text.length > 800) text = text.slice(0, 800);
+    var me = demoChatMe(asTeacher);
+    var remaining = null;
+    if (!asTeacher) {
+      if (!me || me.kind !== "student") return Promise.resolve({ ok: false, error: "الغرفة دي للطلبة بس" });
+      if (me.grade_id !== gradeId) return Promise.resolve({ ok: false, error: "الغرفة دي مش بتاعت صفك" });
+      var limit = demoChatLimit();
+      var used = demoChatUsed(me.student_id);
+      if (used >= limit) {
+        return Promise.resolve({ ok: false, error: "وصلت لحد الرسايل اليومي (" + limit + " رسالة) — كمّل بكرة", limit: limit, used: used, remaining: 0 });
+      }
+      remaining = Math.max(0, limit - used - 1);
+    }
+    var row = {
+      id: nid(), grade_id: gradeId,
+      author_id: asTeacher ? null : me.student_id,
+      author_kind: asTeacher ? "teacher" : "student",
+      author_name: (asTeacher ? ((demo.db.settings && demo.db.settings.teacher_name) || "المدرس") : me.name),
+      body: text, created_at: new Date().toISOString(), deleted_at: null
+    };
+    demo.db.messages.push(row);
+    demoSave();
+    var rd = demoReads();
+    rd[(asTeacher ? "teacher" : me.key) + ":" + gradeId] = row.created_at;
+    demoReadsSave(rd);
+    return Promise.resolve({ ok: true, id: row.id, grade_id: gradeId, author_kind: row.author_kind,
+      author_name: row.author_name, body: row.body, created_at: row.created_at, remaining: remaining });
+  }
+  function demoChatDelete(id) {
+    demoLoadQuiet();
+    demo.db.messages.forEach(function (m) { if (m.id === id) m.deleted_at = new Date().toISOString(); });
+    demoSave();
+    return Promise.resolve({ ok: true });
+  }
+  function demoChatMarkRead(gradeId, asTeacher) {
+    demoLoadQuiet();
+    var me = demoChatMe(asTeacher);
+    var key = (asTeacher ? "teacher" : (me ? me.key : "anon")) + ":" + gradeId;
+    var rd = demoReads();
+    rd[key] = new Date().toISOString();
+    demoReadsSave(rd);
+    return Promise.resolve();
+  }
+  function demoChatUnread(asTeacher) {
+    demoLoadQuiet();
+    var me = demoChatMe(asTeacher);
+    if (!me) return 0;
+    var n = 0;
+    demo.db.messages.forEach(function (m) {
+      if (m.deleted_at) return;
+      if (!asTeacher && m.grade_id !== me.grade_id) return;
+      if (m.author_id && me.student_id && m.author_id === me.student_id) return;
+      var seen = demoReads()[(asTeacher ? "teacher" : me.key) + ":" + m.grade_id];
+      if (!seen || new Date(m.created_at) > new Date(seen)) n++;
+    });
+    return n;
+  }
+  function demoChatRooms() {
+    demoLoadQuiet();
+    var out = demo.db.grades.map(function (g) {
+      var stage = demo.db.stages.filter(function (s) { return s.id === g.stage_id; })[0] || {};
+      var rows = demo.db.messages.filter(function (m) { return m.grade_id === g.id && !m.deleted_at; });
+      rows.sort(function (a, b) { return new Date(b.created_at) - new Date(a.created_at); });
+      var last = rows[0] || null;
+      var seen = demoReads()["teacher:" + g.id];
+      var unread = rows.filter(function (m) { return !seen || new Date(m.created_at) > new Date(seen); }).length;
+      return {
+        grade_id: g.id, grade_name: g.name, stage_name: stage.name || "",
+        grade_position: g.position || 0, stage_position: stage.position || 0,
+        last_body: last ? last.body : null, last_author: last ? last.author_name : null,
+        last_kind: last ? last.author_kind : null, last_at: last ? last.created_at : null,
+        total_count: rows.length, unread_count: unread
+      };
+    });
+    out.sort(function (a, b) {
+      return (a.stage_position - b.stage_position) || (a.grade_position - b.grade_position) ||
+        String(a.grade_name).localeCompare(String(b.grade_name), "ar");
+    });
+    return out;
   }
 
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
@@ -973,6 +1131,68 @@
         body: { key: "student_daily_limit", value: String(v) },
         prefer: "resolution=merge-duplicates,return=minimal"
       });
+    },
+
+    /* --- غرف المحادثة ---
+       asTeacher بيتستخدم في نسخة المعاينة بس؛ في النسخة الحقيقية
+       السيرفر (RLS) هو اللي بيحدد مين يقدر يقرا ويكتب. */
+    chatToken: function () { return ensureToken(); },
+    chatList: function (gradeId, asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("grade_messages", {
+          grade_id: "eq." + gradeId,
+          order: "created_at.desc",
+          limit: "120"
+        }).then(function (rows) { return (rows || []).slice().reverse(); });
+      }
+      return Promise.resolve(demoChatRows(gradeId, asTeacher));
+    },
+    chatSend: function (gradeId, body, asTeacher) {
+      if (LIVE && !DEMO_ONLY) return rpc("post_grade_message", { p_grade_id: gradeId, p_body: body });
+      return demoChatSend(gradeId, body, asTeacher);
+    },
+    chatDelete: function (id) {
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/grade_messages?id=eq." + encodeURIComponent(id), {
+          method: "PATCH",
+          body: { deleted_at: new Date().toISOString() },
+          prefer: "return=minimal"
+        });
+      }
+      return demoChatDelete(id);
+    },
+    chatRestore: function (id) {
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/grade_messages?id=eq." + encodeURIComponent(id), {
+          method: "PATCH", body: { deleted_at: null }, prefer: "return=minimal"
+        });
+      }
+      return demoChatDelete(id);
+    },
+    chatMarkRead: function (gradeId, asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve();
+        return rpc("chat_mark_read", { p_grade_id: gradeId }).catch(function () {});
+      }
+      return demoChatMarkRead(gradeId, asTeacher);
+    },
+    chatUnread: function (asTeacher) {
+      if (LIVE && !DEMO_ONLY) {
+        if (!session || !session.access_token) return Promise.resolve(0);
+        return rpc("chat_my_unread").then(function (n) { return Number(n) || 0; }).catch(function () { return 0; });
+      }
+      return Promise.resolve(demoChatUnread(asTeacher));
+    },
+    chatRooms: function () {
+      if (LIVE && !DEMO_ONLY) return rpc("chat_rooms_overview");
+      return Promise.resolve(demoChatRooms());
+    },
+    chatDemoWatch: function (cb) {
+      /* في المعاينة: تاب تاني كتب رسالة ← storage event. بيرجّع دالة لإلغاء المتابعة */
+      if (LIVE && !DEMO_ONLY) return function () {};
+      function onStorage(e) { if (!e || e.key === DEMO_KEY) cb(); }
+      window.addEventListener("storage", onStorage);
+      return function () { window.removeEventListener("storage", onStorage); };
     },
 
     /* --- التخزين --- */

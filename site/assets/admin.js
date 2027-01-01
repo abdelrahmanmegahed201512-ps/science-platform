@@ -143,8 +143,12 @@
   function screenHome() {
     setTop("لوحة التحكم", settings ? settings.teacher_name : "");
     view.innerHTML = loadingHtml();
-    Promise.all([API.listStages(), API.listGrades(), API.listUnits(), API.listLessons(), API.listStudents(), API.listRequests()]).then(function (r) {
+    Promise.all([
+      API.listStages(), API.listGrades(), API.listUnits(), API.listLessons(), API.listStudents(), API.listRequests(),
+      API.chatUnread(true).catch(function () { return 0; })
+    ]).then(function (r) {
       var stages = r[0], grades = r[1], units = r[2], lessons = r[3], students = r[4] || [], requests = r[5] || [];
+      var chatNew = Number(r[6]) || 0;
       var pending = requests.filter(function (x) { return x.status === "pending"; }).length;
       var expiring = students.filter(function (st) {
         if ((st.kind || "present") !== "paid" || !st.expires_at) return false;
@@ -177,6 +181,7 @@
       html += '<div class="section" style="margin-top:16px"><div class="grid-2">' +
         tile("book", "إدارة المحتوى", "مراحل ← صفوف ← وحدات ← دروس", "#/stages") +
         tile("users", "الطلبة", students.length + " حساب · أكواد واشتراكات", "#/students") +
+        tile("chat", "المحادثات", chatNew ? "غرف الصفوف · " + chatNew + " رسالة جديدة" : "غرف الصفوف والرد على الطلبة", "#/chats") +
         tile("pen", "المساعد", "امتحانات · مذكرات · شهادات", "#/assistant") +
         tile("gear", "إعدادات الصفحة", "الاسم ورقم الدفع والعلامة المائية", "#/settings") +
         tile("palette", "المظهر", "لون المنصة والوضع الليلي", "#/themes") +
@@ -754,6 +759,17 @@
         '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">المساعد الذكي</h2>' +
         '<p class="small muted" style="margin-bottom:12px">امتحانات ومذكرات وشهادات، وسؤال الطالب جوه الدرس. المفتاح بيتخزن في قاعدة البيانات ومش بيوصل لمتصفح الطالب في أي حالة.</p>' +
         '<div id="aiSettings">' + loadingHtml() + "</div>" +
+        "</div></div>" +
+
+        '<div class="section" style="margin-top:14px"><div class="form-card">' +
+        '<h2 style="font-size:17px;font-weight:800;margin-bottom:4px">غرف المحادثة</h2>' +
+        '<p class="small muted" style="margin-bottom:12px">غرفة مستقلة لكل صف. الطالب بيشوف صفه بس، ومش يقدر يبعت لحد في الخاص.</p>' +
+        '<div class="switch" style="margin-bottom:12px"><input type="checkbox" id="chatOn"' + (s.chat_enabled === false ? "" : " checked") + '>' +
+        '<label for="chatOn">الغرف مفتوحة للطلبة</label></div>' +
+        '<div class="field"><label>حد الرسايل اليومي لكل طالب</label>' +
+        '<input type="number" id="chatLimit" min="1" max="200" step="1" value="' + (Number(s.chat_daily_limit) > 0 ? Number(s.chat_daily_limit) : 40) + '">' +
+        '<div class="hint">٤٠ رسالة افتراضيًا. الطالب اللي يخلص حده بيستنى لبكرة. انت كمدرس مفيش حد عليك.</div></div>' +
+        '<button class="btn btn-primary btn-block" id="saveChat">حفظ إعدادات الغرف</button>' +
         "</div></div>";
       view.innerHTML = html;
       fillAISettings();
@@ -777,6 +793,18 @@
         }).then(function () { toast("تم الحفظ"); btn.disabled = false; screenSettings(); })
           .catch(function (e) { btn.disabled = false; toast("مشكلة: " + errMsg(e)); });
       };
+      var saveChat = document.getElementById("saveChat");
+      if (saveChat) saveChat.onclick = function () {
+        var btn = this;
+        var n = Math.round(Number(document.getElementById("chatLimit").value));
+        if (!isFinite(n) || n < 1) { toast("اكتب رقم من ١ لـ ٢٠٠"); return; }
+        n = Math.min(200, n);
+        btn.disabled = true;
+        API.saveSettings({ chat_enabled: document.getElementById("chatOn").checked, chat_daily_limit: n })
+          .then(function () { toast("تم حفظ إعدادات الغرف"); btn.disabled = false; })
+          .catch(function (e) { btn.disabled = false; toast("مشكلة: " + errMsg(e)); });
+      };
+
       var bgRange = document.getElementById("bgRange");
       if (bgRange) {
         bgRange.oninput = function () {
@@ -1646,6 +1674,34 @@
     });
   }
 
+  /* ---------------- غرف المحادثة ---------------- */
+  function screenChats() {
+    setTop("المحادثات", "غرفة لكل صف", "#/");
+    view.innerHTML = "";
+    window.EDU_CHAT.mountRooms(view, {
+      onOpen: function (gid) { location.hash = "#/chat/" + gid; }
+    });
+  }
+
+  function screenChat(gradeId) {
+    setTop("المحادثة", "غرفة الصف", "#/chats");
+    view.innerHTML = "";
+    window.EDU_CHAT.mount(view, {
+      mode: "teacher",
+      gradeId: gradeId,
+      gradeName: "غرفة الصف",
+      gradeSub: "المدرس — كل رسايل الصف هنا"
+    });
+    // اسم الصف الحقيقي (بيوصل بعد ما الغرف تتحمّل)
+    API.chatRooms().then(function (rows) {
+      var g = (rows || []).filter(function (x) { return x.grade_id === gradeId; })[0];
+      if (!g) return;
+      var n = document.getElementById("chName");
+      if (n) n.textContent = g.grade_name;
+      setTop("المحادثة", g.stage_name || "غرفة الصف", "#/chats");
+    }).catch(function () {});
+  }
+
   /* ---------------- التوجيه ---------------- */
   function route() {
     var h = location.hash.replace(/^#/, "") || "/";
@@ -1660,6 +1716,8 @@
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);
     if (p[0] === "assistant") return screenAssistant(p[1]);
+    if (p[0] === "chats") return screenChats();
+    if (p[0] === "chat") return screenChat(p[1]);
     if (p[0] === "settings") return screenSettings();
     if (p[0] === "themes") return screenThemes();
     return screenHome();

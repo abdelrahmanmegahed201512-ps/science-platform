@@ -524,8 +524,11 @@
   function homeStudent() {
     setTopbar(null, null, null, LOGOUT_BTN);
     loading();
-    Promise.all([API.listUnits(ME.grade_id), API.listAttempts(), API.listViews()]).then(function (r) {
-      var units = r[0] || [], attempts = r[1] || [], views = r[2] || [];
+    Promise.all([
+      API.listUnits(ME.grade_id), API.listAttempts(), API.listViews(),
+      API.chatUnread(false).catch(function () { return 0; })
+    ]).then(function (r) {
+      var units = r[0] || [], attempts = r[1] || [], views = r[2] || [], chatNew = Number(r[3]) || 0;
       var lessonIds = {};
       views.forEach(function (v) { lessonIds[v.lesson_id] = true; });
       var avg = attempts.length
@@ -549,6 +552,13 @@
           { v: avg + "%", t: "متوسط درجاتك" }
         ]) + "</div>";
 
+      html += '<div class="section"><div class="section-title"><span class="dot"></span>غرفة الصف' +
+        (chatNew ? '<span class="count new">' + chatNew + ' جديد</span>' : '') + "</div>" +
+        '<div class="list"><div class="row" data-go="#/room">' +
+        '<div class="ico">' + icon("chat", 18) + "</div>" +
+        '<div class="body"><b>غرفة الصف</b><span>اسأل المدرس وزملاءك في صفك</span></div>' +
+        '<div class="arrow">' + ICON_NEXT + "</div></div></div></div>";
+
       html += '<div class="section"><div class="section-title"><span class="dot"></span>وحدات صفك' +
         '<span class="count">' + units.length + "</span></div><div class=\"list\">";
       if (!units.length) html += emptyBox("inbox", "المدرس لسه مضافش وحدات لصفك.");
@@ -568,6 +578,20 @@
       var fo = document.getElementById("footOut");
       if (fo) fo.onclick = function (e) { e.preventDefault(); doLogout(); };
     }).catch(fail);
+  }
+
+  /* ---------------- غرفة الصف (الطالب) ---------------- */
+  function renderRoom() {
+    if (ME.kind !== "student") { location.hash = "#/"; return; }
+    if (ME.status !== "active") return renderLocked();
+    setTopbar("غرفة الصف", ME.grade_name || "", "#/", "");
+    view.innerHTML = "";
+    window.EDU_CHAT.mount(view, {
+      mode: "student",
+      gradeId: ME.grade_id,
+      gradeName: ME.grade_name || "غرفة الصف",
+      me: ME
+    });
   }
 
   /* ---------------- شاشة الاشتراك المنتهي ---------------- */
@@ -1134,6 +1158,7 @@
       if (!p.length) return renderHome();
       if (p[0] === "login" || p[0] === "signin" || p[0] === "account") return renderLogin();
       if (p[0] === "subscribe") return renderSubscribe();
+      if (p[0] === "room") return renderRoom();
       if (p[0] === "report") return ME.kind === "parent" ? renderReport() : renderHome();
       if (p[0] === "stage") return renderStage(p[1]);
       if (p[0] === "grade") return renderGrade(p[1]);
