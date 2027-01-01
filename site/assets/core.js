@@ -1499,6 +1499,26 @@
       if (LIVE && !DEMO_ONLY) return rpc("book_apply", { p_import_id: id });
       return Promise.resolve(demoBookApply(id));
     },
+    /* مسح نص درس اتخزن غلط — بيحصل بعد الاعتماد بس، والدالة اللي بتناديها
+       (book.js) هي اللي بتتأكد إن النص فعلًا صفحة حقوق/محتويات مش نص الدرس.
+       book_apply مش بتمسح نص موجود، فده الطريق الوحيد إن النص الغلط يتشال. */
+    bookClearBody: function (lessonTitle, stillWrong) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("lessons", { select: "id,body", title: "eq." + lessonTitle, limit: "1" }).then(function (rows) {
+          var l = rows && rows[0];
+          if (!l) return 0;
+          /* بنقرا النص المخزّن الأول ونتأكد إنه لسه النص الغلط. لو اتغيّر
+             أو حد كتب فيه حاجة، منمسحوش. */
+          if (stillWrong && !stillWrong(l.body)) return 0;
+          return patch("lessons", l.id, { body: "", body_pages: "" }).then(function () { return 1; });
+        });
+      }
+      var d = demo.db.lessons.filter(function (x) { return x.title === lessonTitle; })[0];
+      if (!d) return Promise.resolve(0);
+      if (stillWrong && !stillWrong(d.body)) return Promise.resolve(0);
+      d.body = ""; d.body_pages = ""; demoSave();
+      return Promise.resolve(1);
+    },
     bookSaveGenerated: function (kind, lessonTitle, result, gradeId) {
       if (LIVE && !DEMO_ONLY) {
         return select("lessons", { select: "id,unit_id", title: "eq." + lessonTitle, limit: "1" }).then(function (rows) {

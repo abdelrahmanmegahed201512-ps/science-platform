@@ -386,7 +386,9 @@ function mapLessons(list) {
     return {
       number: String((l && l.number) || "").trim(),
       title: String((l && l.title) || "").trim(),
-      page: (l && l.page) || null
+      /* الموديل بيرجّع الصفحة «٥١» عربي-هندي كتير؛ بنحوّلها رقم هنا كمان
+         عشان العميل مايستقبلش نص مش رقم. arNum بيرجّع null لو مفيش رقم. */
+      page: arNum(l && l.page)
     };
   }).filter(function (l) { return l.title; });
 }
@@ -424,7 +426,9 @@ async function structure(key, body) {
     "٢) عنوان الفصل زي ما هو في الكتاب من غير كلمة «الفصل الأول» في البداية، ورقم الدرس زي ما هو مكتوب (زي «١-١»).",
     "٣) لو صفحة فيها درس جديد وعنوان فصله مش ظاهر فيها، حط الدرس في orphan_lessons بدل ما تخترع فصل.",
     "٤) لو الصفحة فيها كلام شرح بس من غير أي عنوان فصل أو رقم درس، رجّع chapters و orphan_lessons فاضيين. ده مسموح، بس متعملهوش وانت شايف عنوان أو رقم درس.",
-    "٥) متخترعش فصول أو دروس مش مكتوبة في الصفحات دي."
+    "٥) متخترعش فصول أو دروس مش مكتوبة في الصفحات دي.",
+    "٦) أرقام الصفحات بالأرقام اللاتينية (51) مش العربية (٥١). ولو رقم الصفحة مش مكتوب قدامك سيبه null — متخمّنش رقم.",
+    "٧) صفحة حقوق الطبع وصفحة المحتويات والمقدمة ودليل استخدام الكتاب مش فصل ولا درس. متحطهاش في chapters ولا في orphan_lessons، ومتعتبرش عنوانها عنوان درس."
   ].filter(Boolean).join("\n");
 
   const out = await gemini(key, prompt, images, { temperature: 0.1, maxTokens: 8192 });
@@ -442,8 +446,8 @@ async function structure(key, body) {
     }
     chapters.push({
       title: title,
-      page: (c && c.page) || null,
-      page_to: (c && c.page_to) || null,
+      page: arNum(c && c.page),
+      page_to: arNum(c && c.page_to),
       lessons: lessons
     });
   });
@@ -463,8 +467,68 @@ async function structure(key, body) {
   };
 }
 
-/* ---------------- مذكرة / امتحان من نص الدرس ---------------- */
+/* ---------------- مذكرة / امتحان من نص الدرس ----------------
+   حاجز: مش بنولّد من نص مش نص الدرس. صفحة حقوق الطبع (المؤسسة المسؤولة عن
+   الطبع، رقم الإيداع، ISBN) كانت بتتحسب نص درس، والامتحان كان بيتولّد منها
+   بأسئلة عن رقم الإيداع بدل الدرس. نفس الحاجز موجود في العميل كمان. */
+
+const FRONT_HARD = ["رقم الايداع", "حقوق الطبع", "isbn", "المؤسسه المسووله عن طبع",
+                    "المؤسسه المسووله عن الطبع", "جميع حقوق الطبع"];
+const FRONT_SOFT = ["الطبعه الاولي", "دار الكتب", "المحتويات", "قايمه المحتويات",
+                    "دليل استخدام الكتاب", "مقدمه الكتاب"];
+const BODY_MIN = 200;
+const BODY_TITLE_MIN = 1500;
+
+function normBody(v: unknown): string {
+  let t = String(v == null ? "" : v);
+  t = t.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "");
+  t = t.replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
+  t = t.replace(/[٠-٩]/g, function (d) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); })
+       .replace(/[۰-۹]/g, function (d) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)); })
+       .toLowerCase();
+  return t.replace(/[^0-9a-z\u0600-\u06FF]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function titleWords(title: unknown): string[] {
+  const stop = ["في", "من", "علي", "عن", "مع", "هذا", "هذه", "درس", "الدرس", "الوحدة", "الفصل"];
+  return String(title == null ? "" : title).replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "")
+    .replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    .split(/\s+/).map(function (w) { return w.trim(); })
+    .filter(function (w) { return w.length >= 3 && stop.indexOf(w) < 0; });
+}
+
+/* "" = النص سليم · غير كده = سبب الرفض بالعربي للمدرس */
+function bodyProblem(title: unknown, body: unknown): string {
+  const flat = String(body == null ? "" : body).replace(/\s+/g, " ").trim();
+  if (flat.length < BODY_MIN) {
+    return "الدرس ده مالوش نص كفاية في المنصة (" + flat.length + " حرف)";
+  }
+  const nb = normBody(flat);
+  const hard = FRONT_HARD.filter(function (m) { return nb.indexOf(m) >= 0; }).length;
+  const soft = FRONT_SOFT.filter(function (m) { return nb.indexOf(m) >= 0; }).length;
+  if (hard >= 1 || soft >= 2) {
+    return "النص المتسجل للدرس ده صفحة حقوق الطبع/المحتويات، مش الدرس نفسه";
+  }
+  const words = titleWords(title);
+  if (words.length && flat.length < BODY_TITLE_MIN) {
+    const hit = words.some(function (w) { return nb.indexOf(normBody(w)) >= 0; });
+    if (!hit) return "النص المتسجل للدرس ده مش نص الدرس";
+  }
+  return "";
+}
+
+function refuseIfNoText(body: any) {
+  const bad = bodyProblem(body.title, body.body);
+  if (bad) {
+    throw Object.assign(
+      new Error(bad + ". افتح شاشة المراجعة في الاستيراد، وصحّح رقم صفحة الدرس أو دوس «نص» عليه، وبعدها ولّد."),
+      { code: "no_text" }
+    );
+  }
+}
+
 async function memo(key, body) {
+  refuseIfNoText(body);
   const prompt = [
     "إنت مدرس علوم مصري. اكتب مذكرة شرح مختصرة للدرس ده لطلبة " + (body.grade || "المرحلة الابتدائية") + ".",
     "الدرس: " + (body.title || ""),
@@ -477,6 +541,7 @@ async function memo(key, body) {
 }
 
 async function exam(key, body) {
+  refuseIfNoText(body);
   const prompt = [
     "إنت مدرس علوم مصري. اعمل امتحان قصير (٥ أسئلة اختيار من متعدد) من نص الدرس ده بالظبط، مناسب لمستوى " + (body.grade || "المرحلة الابتدائية") + ".",
     "الدرس: " + (body.title || ""),
@@ -493,6 +558,7 @@ async function exam(key, body) {
       answer: String(q.answer || "").trim()
     };
   }).filter(function (q) { return q.text && q.options.length >= 2; });
+  if (!questions.length) throw Object.assign(new Error("الامتحان رجع فاضي"), { code: "truncated" });
   return { title: String(out.title || "").trim(), questions: questions };
 }
 
@@ -621,6 +687,7 @@ Deno.serve(async (req) => {
     const split = code === "truncated" || code === "too_large" || code === "bad_json";
     const quota = code === "rate_limited" || String((e && e.reason) || "") === "quota";
     const busy = String((e && e.reason) || "") === "overloaded";
+    const noText = code === "no_text";
     return json({
       ok: false,
       error: String((e && e.message) || e),
@@ -628,7 +695,7 @@ Deno.serve(async (req) => {
       /* العميل بيستنى المدة دي ويعيد نفس الدفعة، مش الكتاب من الأول */
       retry_after: quota ? ((e as any).retry_after || 15) : 0,
       retry_split: split
-    }, split || busy || quota ? 200 : 500);
+    }, split || busy || quota || noText ? 200 : 500);
   }
 });
 

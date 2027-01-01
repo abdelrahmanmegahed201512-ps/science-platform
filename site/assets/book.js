@@ -92,7 +92,27 @@
     return API.listGrades();
   }
   function termLabel(t) { return TERMS[t] || TERMS.term1; }
-  function num(v) { var n = parseInt(v, 10); return isFinite(n) ? n : null; }
+  var AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+  var FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+
+  /* أرقام الصفحات اللي جاية من الكتاب بتيجي عربي-هندي كتير (٥١)، وparseInt
+     لوحده بيرجّع null عليها — فالدرس كان بيتحسب «من غير صفحة» ويتزق في أول
+     الكتاب. بنوحّد الأرقام الأول وبعدين نقرا. */
+  function toLatinDigits(s) {
+    return String(s == null ? "" : s)
+      .replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); })
+      .replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
+  }
+
+  /* رقم صفحة من أي شكل: ٥١ أو "٥١" أو "صفحة ٥١" أو "51" */
+  function num(v) {
+    if (v == null || v === "") return null;
+    if (typeof v === "number") return isFinite(v) ? Math.round(v) : null;
+    var m = toLatinDigits(v).match(/[0-9]+/);
+    if (!m) return null;
+    var x = parseInt(m[0], 10);
+    return isFinite(x) ? x : null;
+  }
 
   function setMsg(m, bad) { S.msg = m || ""; S.err = bad ? m || "" : ""; paintMsg(); }
   function paintMsg() {
@@ -170,7 +190,23 @@
   }
 
   /* ---------------- الشاشة ---------------- */
+  /* على الموبايل صف الدرس بيلفّ بدل ما حقل العنوان يتزقّ ويبقى مش مقروء.
+     الستايل ده للشاشة دي بس ومش بيلمس باقي المنصة. */
+  function ensureCss() {
+    if (!document.head || document.getElementById("bkCss")) return;
+    var st = document.createElement("style");
+    st.id = "bkCss";
+    st.textContent = "@media (max-width:560px){" +
+      ".bk-lessons{padding-inline-start:6px}" +
+      ".bk-lesson{flex-wrap:wrap;row-gap:6px}" +
+      ".bk-lesson > .bk-in:not(.sm):not(.num){flex:1 1 120px;min-width:120px}" +
+      ".bk-ch-head{flex-wrap:wrap}" +
+      "}";
+    document.head.appendChild(st);
+  }
+
   function mount(view) {
+    ensureCss();
     S.step = 1; S.chapters = []; S.result = null; S.msg = ""; S.err = ""; S.pages = [];
     S.chunkStats = []; S.chunksTotal = 0; S.pagesRead = 0; S.pageCount = 0; S.ocrBusy = false;
     S.stop = null; S.orphans = []; callStarts = [];
@@ -361,9 +397,6 @@
   }
 
   /* ---------------- توحيد العناوين قبل الدمج ---------------- */
-  var AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-  var FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
-
   /* نشيل التشكيل والتطويل، نوحّد الألف والياء والتاء المربوطة والأرقام العربية،
      ونشيل «الفصل» ورقمه من الأول — عشان «الفصل الأول: الطبيعة من حولنا»
      و«الطبيعة من حولنا» يتحسبوا فصل واحد مش اتنين. */
@@ -574,33 +607,129 @@
       });
   }
 
-  /* نص كل درس: من صفحة الدرس لحد صفحة الدرس اللي بعده (بالترتيب) */
+  /* ---------------- نص الدرس: يصلح للتوليد ولا لأ؟ ----------------
+     صفحة حقوق الكتاب (المؤسسة المسؤولة عن الطبع، رقم الإيداع، ISBN) كانت
+     بتتحسب نص درس، والامتحان كان بيتولّد منها. الدالة دي بتقول إن النص ده
+     نص الدرس فعلًا ولا صفحة تانية. */
+  var FRONT_HARD = ["رقم الايداع", "حقوق الطبع", "isbn", "المؤسسه المسووله عن طبع",
+                    "المؤسسه المسووله عن الطبع", "جميع حقوق الطبع"];
+  var FRONT_SOFT = ["الطبعه الاولي", "دار الكتب", "المحتويات", "قايمه المحتويات",
+                    "دليل استخدام الكتاب", "مقدمه الكتاب"];
+  var BODY_MIN = 200;         /* أقل من كده مفيش نص يتحلّل منه */
+  var BODY_TITLE_MIN = 1500;  /* نص قصير ومفيهوش كلمة من العنوان = صفحة تانية */
+  var SPAN_MAX = 24;          /* أقصى مدى معقول لدرس واحد */
+
+  function normBody(s) {
+    var t = String(s == null ? "" : s);
+    t = t.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "");
+    t = t.replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
+    t = toLatinDigits(t).toLowerCase();
+    return t.replace(/[^0-9a-z\u0600-\u06FF]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  /* كلمات عنوان الدرس اللي ندوّر عليها في نصه */
+  function titleWords(title) {
+    return normTitle(title).split(" ").filter(function (w) {
+      return w.length >= 3 && ["في", "من", "علي", "عن", "مع", "هذا", "هذه", "درس", "الدرس"].indexOf(w) < 0;
+    });
+  }
+
+  /* علامات صفحة حقوق الطبع/المحتويات — مستقلة عن طول النص */
+  function frontMarks(raw) {
+    var nb = normBody(raw);
+    return {
+      nb: nb,
+      hard: FRONT_HARD.filter(function (m) { return nb.indexOf(m) >= 0; }).length,
+      soft: FRONT_SOFT.filter(function (m) { return nb.indexOf(m) >= 0; }).length
+    };
+  }
+
+  /* "" = النص سليم · "empty" = مفيش نص · "front" = صفحة حقوق/محتويات
+     · "other" = نص قصير مفيهوش كلمة من عنوان الدرس */
+  function bodyIssue(l) {
+    var raw = String((l && l.body) || "");
+    var flat = raw.replace(/\s+/g, " ").trim();
+    var f = frontMarks(raw);
+    /* صفحة الحقوق بتتقري قبل طول النص: ممكن تكون قصيرة وبتبان «مفيش نص» */
+    if (flat && (f.hard >= 1 || f.soft >= 2)) return "front";
+    if (!flat || flat.length < BODY_MIN) return "empty";
+    var nb = f.nb;
+    var words = titleWords(l && l.title);
+    if (words.length && flat.length < BODY_TITLE_MIN) {
+      var hit = words.some(function (w) { return nb.indexOf(w) >= 0; });
+      if (!hit) return "other";
+    }
+    return "";
+  }
+
+  /* سبب مختصر لسطر الدرس في شاشة النتيجة */
+  function stateShort(l) {
+    var i = bodyIssue(l);
+    if (!i) return "";
+    if (i === "front") return "نصه صفحة حقوق/محتويات";
+    if (i === "other") return "نصه مش نص الدرس";
+    return rangeOf(l).from == null ? "صفحة الدرس مش معروفة" : "من غير نص";
+  }
+
+  var ISSUE_MSG = {
+    empty: "الدرس ده مالوش نص من الكتاب لسه",
+    front: "النص المتسجل للدرس ده صفحة حقوق الطبع/المحتويات، مش الدرس نفسه",
+    other: "النص المتسجل للدرس ده مش نص الدرس"
+  };
+
+  /* نص كل درس: من صفحة الدرس لحد صفحة الدرس اللي بعده (بالترتيب).
+     الدرس اللي مالوش رقم صفحة معروف مبياخدش نص خالص. الأول كان بياخد
+     صفحة ١، يعني غلاف الكتاب وحقوق الطبع، والامتحان كان بيتولّد منها. */
   function attachBodies(chapters) {
     function textBetween(from, to) {
       return S.pages.filter(function (p) { return p.n >= from && p.n < to && p.text; })
         .map(function (p) { return p.text; }).join("\n").slice(0, 12000);
     }
+    var lastBookPage = 0;
+    S.pages.forEach(function (p) { if (p.n > lastBookPage) lastBookPage = p.n; });
+
     var flat = [], seq = 0;
     chapters.forEach(function (c) {
-      (c.lessons || []).forEach(function (l) { flat.push({ l: l, ch: c, p: num(l.page), seq: seq++ }); });
+      (c.lessons || []).forEach(function (l) {
+        flat.push({ l: l, ch: c, p: num(l.page), seq: seq++ });
+      });
     });
-    /* الدرس اللي من غير صفحة بياخد صفحة اللي قبله بدل ما يتزقّ في الأول */
-    flat.forEach(function (it) { if (it.p == null) it.p = num(it.ch.page); });
-    var lastP = null;
-    flat.forEach(function (it) {
-      if (it.p == null) it.p = lastP == null ? 1 : lastP;
-      lastP = it.p;
-    });
-    flat.sort(function (a, b) { return a.p - b.p || a.seq - b.seq; });
-    flat.forEach(function (it, i) {
-      var from = it.p || 1;
-      var to = i + 1 < flat.length ? flat[i + 1].p : null;
+
+    /* الترتيب بالصفحة، واللي مالوش صفحة بيطلع من الحساب ده خالص */
+    var known = flat.filter(function (it) { return it.p != null; })
+      .sort(function (a, b) { return a.p - b.p || a.seq - b.seq; });
+
+    known.forEach(function (it, i) {
+      var from = it.p;
+      var to = i + 1 < known.length ? known[i + 1].p : null;
       if (to != null && to <= from) to = from + 1;
-      if (!it.l.body) it.l.body = textBetween(from, to == null ? 100000 : to);
-      it.l.pages = from + (to == null ? "+" : "–" + (to - 1));
+      /* الدرس ما يعديش آخر فصله */
+      var chEnd = num(it.ch.page_to);
+      if (chEnd != null && chEnd >= from && (to == null || to > chEnd + 1)) to = chEnd + 1;
+      if (to == null) to = lastBookPage ? lastBookPage + 1 : from + 1;
+      if (to > from + SPAN_MAX) to = from + SPAN_MAX;
+      var span = from + "–" + (to - 1);
+      /* النص اللي جمعه التحليل من صفحات نص بيتحدّث لو مدى الدرس اتغيّر
+         (المدرس صحّح رقم صفحة مثلًا). نص الاستخراج بالصور مش بنلمسه. */
+      if (!it.l.body) { it.l.body = textBetween(from, to); it.l.body_src = "pages"; }
+      else if (it.l.body_src === "pages" && it.l.pages !== span) {
+        var refill = textBetween(from, to);
+        if (refill) it.l.body = refill;
+      }
+      it.l.pages = span;
       /* مدى الدرس بالأرقام — استخراج النص بيقرا منه صور صفحات الدرس */
       it.l.page_from = from;
-      it.l.page_to = to == null ? null : to - 1;
+      it.l.page_to = to - 1;
+      it.l.page_known = true;
+    });
+
+    /* اللي مالوش صفحة: مفيش نص، وبيظهر في المراجعة إن صفحته ناقصة */
+    flat.forEach(function (it) {
+      if (it.p != null) return;
+      it.l.page_from = null;
+      it.l.page_to = null;
+      it.l.pages = "";
+      it.l.page_known = false;
     });
     return chapters;
   }
@@ -624,12 +753,13 @@
     });
   }
 
-  /* الدرس محتاج نص؟ نفس الحد اللي بيقوله زر المذكرة (٨٠ حرف)،
-     والدرس اللي اتستخرج نصه خلاص مش بيتبعت تاني */
+  /* الدرس محتاج نص؟ لما نصه فاضي أو صفحته غلط (حقوق الطبع/محتويات).
+     الدرس اللي اتستخرج نصه خلاص مش بيتبعت تاني. */
   function needsText(l) {
     if (!l) return true;
     if (l.ocr) return false;
-    return String(l.body || "").replace(/\s+/g, " ").trim().length < 80;
+    if (rangeOf(l).from == null) return false;
+    return bodyIssue(l) !== "";
   }
 
   /* صور الدرس على دفعات: صفحتين في النداء، وبحد أقصى لحجم الصور */
@@ -657,12 +787,21 @@
     return out;
   }
 
+  /* دروس نصها مش صالح للتوليد (فاضي، أو صفحة غلط) */
   function noBodyCount() {
     var n = 0;
     S.chapters.forEach(function (c) {
-      (c.lessons || []).forEach(function (l) { if (l && l.title && needsText(l)) n++; });
+      (c.lessons || []).forEach(function (l) { if (l && l.title && bodyIssue(l)) n++; });
     });
     return n;
+  }
+
+  function badLessons() {
+    var out = [];
+    S.chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) { if (l && l.title && bodyIssue(l)) out.push(l); });
+    });
+    return out;
   }
 
   function ocrChunk(chunk, lesson, depth) {
@@ -721,10 +860,12 @@
       var fresh = pages.map(function (p) { return String(p.text || "").trim(); })
         .filter(Boolean).join("\n").trim();
       if (!fresh) return 0;
-      var old = String(l.body || "").trim();
-      /* لو فيه نص قديم (صفحات نص في نفس الدرس) بنضيف عليه بدل ما نمسحه */
+      /* لو فيه نص قديم سليم بنضيف عليه. النص الغلط (حقوق الطبع/محتويات)
+         بيتشال وبيتبدل بنص الصفحات الصح. */
+      var old = bodyIssue(l) === "" ? String(l.body || "").trim() : "";
       l.body = (old ? old + "\n" + fresh : fresh).slice(0, 12000);
       l.ocr = true;
+      l.body_src = "ocr";
       return l.body.length;
     });
   }
@@ -832,6 +973,7 @@
       '<span class="bk-pill ok">مراجعة قبل الإدخال</span></div>' +
       coverageHtml() +
       stopHtml() +
+      bodyPanelHtml() +
       ocrPanelHtml() +
       '<p class="small muted" style="margin-bottom:10px">عدّل أي اسم، احذف أو ضيف، وبعد كده اعتمد. مفيش حاجة بتتكتب في المنصة غير لما تدوس «اعتماد وإدخال».</p>' +
       '<div id="bkTree"></div>' +
@@ -927,6 +1069,74 @@
       '" title="' + esc(tip) + '">' + (need ? "نص" : "تم") + "</button>";
   }
 
+  /* زر النص: بيفتح النص اللي المذكرة والامتحان هيقروا منه بالحرف، وبقول
+     كام حرف. الدرس اللي صفحته ناقصة أو نصه صفحة غلط بيبان بالأحمر. */
+  function bodyBtnHtml(ci, li, l) {
+    var issue = bodyIssue(l);
+    var n = String(l.body || "").replace(/\s+/g, " ").trim().length;
+    var col = issue ? "color:#c0392b" : "color:#1e7d4f";
+    var label = n ? (n + " حرف") : "نص ناقص";
+    /* .mini عرضه ثابت ٣٤px، فبنفكّه هنا عشان النص يبان جوه الزرار مش بره */
+    return '<button class="mini" style="width:auto;height:auto;padding:4px 8px;font-size:11px;font-weight:700;' +
+      'white-space:nowrap;display:inline-flex;align-items:center;margin-inline-end:4px;' + col +
+      '" data-view="' + ci + ":" + li +
+      '" title="اعرض النص اللي المذكرة والامتحان هيقروا منه">' + label + "</button>";
+  }
+
+  function showBody(ci, li) {
+    var l = S.chapters[ci] && S.chapters[ci].lessons[li];
+    if (!l) return;
+    var issue = bodyIssue(l);
+    var body = String(l.body || "");
+    var chars = body.replace(/\s+/g, " ").trim().length;
+    var back = document.createElement("div");
+    back.className = "modal-backdrop";
+    var warn = issue
+      ? '<div class="small" style="background:#fdecea;color:#c0392b;border-radius:10px;padding:8px 10px;margin-bottom:8px;line-height:1.9">' +
+        esc(ISSUE_MSG[issue]) + ". " + esc(fixHint(l)) +
+        " لحد ما تصلحه، مفيش مذكرة ولا امتحان هيتولّدوا من الدرس ده.</div>"
+      : "";
+    back.innerHTML = '<div class="modal">' +
+      "<h3>" + esc(l.title || "درس") + "</h3>" +
+      '<div class="small muted" style="margin-bottom:8px">' +
+      (l.pages ? ("صفحات " + esc(l.pages)) : "صفحة الدرس مش معروفة") + " · " + chars + " حرف</div>" +
+      warn +
+      '<div class="bk-memo" style="max-height:52vh;overflow:auto;line-height:1.9">' +
+      (chars ? esc(body).replace(/\n/g, "<br>") : '<span class="muted">مفيش نص متسجل للدرس ده.</span>') + "</div>" +
+      '<div class="form-actions"><button class="btn btn-primary" id="bkVClose">تمام</button></div></div>';
+    document.body.appendChild(back);
+    back.querySelector("#bkVClose").onclick = function () { back.remove(); };
+  }
+
+  /* سطر فوق الشجرة: كام درس نصه مش صالح، وليه — قبل ما يدوس اعتماد */
+  function bodyPanelHtml() {
+    var bad = badLessons();
+    var box = "background:var(--card-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px;line-height:1.9";
+    if (!bad.length) {
+      return '<div class="small" style="' + box + '">كل درس ليه نص سليم (' +
+        S.chapters.reduce(function (a, c) { return a + (c.lessons || []).length; }, 0) +
+        " درس) — المذكرة والامتحان هيتولّدوا من نص الدرس نفسه.</div>";
+    }
+    var noPage = 0, front = 0, empty = 0, other = 0;
+    bad.forEach(function (l) {
+      var i = bodyIssue(l);
+      if (i === "front") front++;
+      else if (i === "other") other++;
+      else if (rangeOf(l).from == null) noPage++;
+      else empty++;
+    });
+    var parts = [];
+    if (noPage) parts.push("<b>" + noPage + "</b> درس صفحته مش معروفة (اكتب رقم الصفحة)");
+    if (front) parts.push("<b>" + front + "</b> نصه صفحة حقوق الطبع/المحتويات");
+    if (empty) parts.push("<b>" + empty + "</b> من غير نص");
+    if (other) parts.push("<b>" + other + "</b> نصه مش نص الدرس");
+    return '<div class="small" style="' + box + ';border-color:#e6b0aa">' +
+      "فيه " + parts.join(" · ") + "." +
+      '<br>الأرقام الحمرا جنب كل درس بتفتح النص اللي المذكرة والامتحان هيقروا منه. ' +
+      "الدرس اللي نصه مش سليم مش هيتولّد منه مذكرة ولا امتحان." +
+      "</div>";
+  }
+
   function drawTree() {
     var box = document.getElementById("bkTree");
     if (!box) return;
@@ -945,6 +1155,7 @@
           '<input class="bk-in num" data-k="number" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.number || "") + '" placeholder="١-١">' +
           '<input class="bk-in" data-k="title" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.title || "") + '" placeholder="عنوان الدرس">' +
           '<input class="bk-in sm" data-k="page" data-ci="' + ci + '" data-li="' + li + '" value="' + esc(l.page || "") + '" placeholder="صفحة" inputmode="numeric">' +
+          bodyBtnHtml(ci, li, l) +
           ocrBtnHtml(ci, li, l) +
           '<button class="mini danger" data-delles="' + ci + ':' + li + '" aria-label="حذف الدرس">' + icon("close", 14) + "</button>" +
           "</div>";
@@ -961,6 +1172,12 @@
         var p = b.getAttribute("data-delles").split(":");
         S.chapters[+p[0]].lessons.splice(+p[1], 1);
         drawTree();
+      };
+    });
+    box.querySelectorAll("[data-view]").forEach(function (b) {
+      b.onclick = function () {
+        var p = b.getAttribute("data-view").split(":");
+        showBody(+p[0], +p[1]);
       };
     });
     box.querySelectorAll("[data-ocr]").forEach(function (b) {
@@ -1005,7 +1222,9 @@
             return {
               number: l.number || "", title: String(l.title || "").trim(),
               page: num(l.page), position: j + 1,
-              body: l.body || "", pages: l.pages || ""
+              /* النص الغلط (حقوق الطبع/محتويات) مش بيتبعت للمنصة خالص */
+              body: (function () { var i = bodyIssue(l); return (i === "front" || i === "other") ? "" : (l.body || ""); })(),
+              pages: l.pages || ""
             };
           }).filter(function (l) { return l.title; })
         };
@@ -1014,7 +1233,42 @@
   }
 
   /* ---------------- ٤) الإدخال ---------------- */
+  /* النص الغلط اللي اتخزن من استيراد قديم (صفحة حقوق الطبع) بيتشال من الدرس
+     في المنصة، عشان الطالب ما يشوفهوش كإنه الدرس. مش بنمسح غير النص اللي فيه
+     علامة صفحة حقوق/محتويات ومفيهوش ولا كلمة من عنوان الدرس. */
+  function clearWrongBodies() {
+    if (!API.bookClearBody) return Promise.resolve(0);
+    var bad = [];
+    S.chapters.forEach(function (c) {
+      (c.lessons || []).forEach(function (l) {
+        if (!l || !l.title || l.ocr) return;
+        var f = frontMarks(l.body);
+        if (!(f.hard >= 1 || f.soft >= 2)) return;
+        if (String(l.body || "").length > 4000) return;
+        var hit = titleWords(l.title).some(function (w) { return f.nb.indexOf(w) >= 0; });
+        if (!hit) bad.push(l);
+      });
+    });
+    if (!bad.length) return Promise.resolve(0);
+    var done = 0, chain = Promise.resolve();
+    bad.forEach(function (l) {
+      chain = chain.then(function () {
+        /* الحارس: النص المخزّن في المنصة لسه هو النص الغلط؟ لو اتغيّر منمسحوش */
+        var stillWrong = function (stored) {
+          var f = frontMarks(stored);
+          if (!(f.hard >= 1 || f.soft >= 2)) return false;
+          return !titleWords(l.title).some(function (w) { return f.nb.indexOf(w) >= 0; });
+        };
+        return API.bookClearBody(l.title, stillWrong).then(function () { done++; }).catch(function () {});
+      });
+    });
+    return chain.then(function () { return done; });
+  }
+
   function apply() {
+    collectTree();
+    /* بعد ما المدرس يصحّح أرقام الصفحات: الدرس اللي كان من غير صفحة بياخد نصه */
+    attachBodies(S.chapters);
     var st = structure();
     if (!st.chapters.length) { toast("مفيش فصول تدخلها"); return; }
     var btn = document.getElementById("bkApply");
@@ -1028,9 +1282,15 @@
     }).then(function (r) {
       if (r && r.ok === false) throw new Error(r.error || "الإدخال وقف");
       S.result = r || {};
+      return clearWrongBodies().then(function (cleared) {
+        S.cleared = cleared;
+        return r;
+      });
+    }).then(function (r) {
+      S.result = r || {};
       S.step = 4;
       drawStep();
-      toast("تم الإدخال");
+      toast(S.cleared ? ("تم الإدخال · اتصلح نص " + S.cleared + " درس") : "تم الإدخال");
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = "اعتماد وإدخال في المنصة"; }
       setMsg("مشكلة: " + ((e && e.message) || "جرّب تاني"), true);
@@ -1055,20 +1315,42 @@
     S.chapters.forEach(function (c) {
       (c.lessons || []).forEach(function (l) {
         if (!l.title) return;
+        var issue = bodyIssue(l);
+        var chars = String(l.body || "").replace(/\s+/g, " ").trim().length;
+        var state = issue
+          ? ' · <b style="color:#c0392b">' + esc(stateShort(l)) + "</b>"
+          : " · " + chars + " حرف";
         html += '<div class="bk-gen" data-lesson="' + esc(l.title) + '">' +
-          '<div class="bk-gen-t"><b>' + esc(l.title) + "</b><span>" + esc(c.title || "") +
-            (l.body ? " · " + l.body.length + " حرف" : " · مفيش نص") + "</span></div>" +
-          '<button class="mini-btn" data-memo="' + esc(l.title) + '">' + icon("pen", 14) + " مذكرة</button>" +
-          '<button class="mini-btn" data-exam="' + esc(l.title) + '">' + icon("quiz", 14) + " امتحان</button>" +
+          '<div class="bk-gen-t"><b>' + esc(l.title) + "</b><span>" + esc(c.title || "") + state + "</span></div>" +
+          (issue
+            ? '<button class="mini-btn" data-view="' + esc(l.title) + '" title="اعرض النص">' + icon("eye", 14) + " النص</button>"
+            : "") +
+          '<button class="mini-btn" data-memo="' + esc(l.title) + '"' + (issue ? " disabled" : "") +
+            (issue ? ' style="opacity:.4;cursor:not-allowed" title="' + esc(ISSUE_MSG[issue]) + '"' : "") + ">" + icon("pen", 14) + " مذكرة</button>" +
+          '<button class="mini-btn" data-exam="' + esc(l.title) + '"' + (issue ? " disabled" : "") +
+            (issue ? ' style="opacity:.4;cursor:not-allowed" title="' + esc(ISSUE_MSG[issue]) + '"' : "") + ">" + icon("quiz", 14) + " امتحان</button>" +
           "</div>";
       });
     });
     html += "</div>" +
+      (badLessons().length
+        ? '<button class="btn btn-ghost btn-block" id="bkBack" style="margin-top:10px">رجوع للمراجعة وصلّح الدروس دي</button>'
+        : "") +
       '<button class="btn btn-ghost btn-block" id="bkAgain" style="margin-top:10px">استيراد كتاب تاني</button>' +
       "</div>";
     body.innerHTML = html;
 
     document.getElementById("bkAgain").onclick = function () { mount(document.getElementById("view")); };
+    var bk = document.getElementById("bkBack");
+    if (bk) bk.onclick = function () { S.step = 3; drawStep(); };
+    body.querySelectorAll("[data-view]").forEach(function (b) {
+      b.onclick = function () {
+        var t = b.getAttribute("data-view");
+        S.chapters.forEach(function (c, ci) {
+          (c.lessons || []).forEach(function (l, li) { if (l.title === t) showBody(ci, li); });
+        });
+      };
+    });
     body.querySelectorAll("[data-memo]").forEach(function (b) {
       b.onclick = function () { gen("memo", b.getAttribute("data-memo")); };
     });
@@ -1085,10 +1367,21 @@
     return out;
   }
 
+  /* مش بنولّد من نص مش نص الدرس. الحاجز ده في العميل وفي الدالة الاتنين. */
+  function fixHint(l) {
+    if (rangeOf(l).from == null) return "اكتب رقم صفحة الدرس في شاشة المراجعة الأول.";
+    if (imagePagesIn(rangeOf(l)).length) return "دوس «نص» جنب الدرس في شاشة المراجعة.";
+    return "راجع صفحة الدرس في شاشة المراجعة.";
+  }
+
   function gen(kind, title) {
     var l = findLesson(title);
     if (!l) return;
-    if (!l.body || l.body.length < 80) { toast("الدرس مالوش نص مستورد — مش هينفع نولّد منه"); return; }
+    var issue = bodyIssue(l);
+    if (issue) {
+      toast(ISSUE_MSG[issue] + " — مش هينفع نولّد " + (kind === "memo" ? "مذكرة" : "امتحان") + " منه. " + fixHint(l));
+      return;
+    }
     toast(kind === "memo" ? "بنكتب المذكرة…" : "بنكتب الامتحان…");
     API.bookAI(kind, { title: l.title, body: l.body, grade: S.gradeId, term: S.term })
       .then(function (r) {
@@ -1137,6 +1430,9 @@
       callStarts: function () { return callStarts; },
       pace: { gap: PACE_GAP_MS, max: PACE_MAX_IN_WINDOW, window: PACE_WINDOW_MS },
       rangeOf: rangeOf, imagePagesIn: imagePagesIn, needsText: needsText,
+      bodyIssue: bodyIssue, normBody: normBody, titleWords: titleWords, num: num,
+      structure: structure, findLesson: findLesson, clearWrongBodies: clearWrongBodies,
+      drawStep: drawStep, drawReview: drawReview, drawResult: drawResult, showBody: showBody,
       chunkImages: chunkImages, ocrLesson: ocrLesson, ocrAll: ocrAll,
       lessonsWithImages: lessonsWithImages, noBodyCount: noBodyCount, S: S
     }
