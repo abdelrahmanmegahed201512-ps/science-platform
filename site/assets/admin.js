@@ -3294,7 +3294,8 @@
               if (kind === "book") return "book";
               return stampMaterial(row).catch(function () { return "failed"; });
             }, function (err) {
-              return API.deleteStorage(path).catch(function () {}).then(function () { throw err; });
+              /* لو الصف ما اتسجلش، بنمسح الملف من نفس المخزن اللي اترفع فيه */
+              return API.deleteStorage(path, kind === "book" ? E.BUCKET_BOOKS : null).catch(function () {}).then(function () { throw err; });
             });
           }).then(function () {
             next();
