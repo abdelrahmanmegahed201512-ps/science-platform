@@ -1079,3 +1079,8 @@ html[data-mode="dark"] .btn-wa{background:#1f8f4d;color:#eafff1;border-color:#25
 .off-bar svg{flex:none}
 .off-bar a{color:inherit;text-decoration:underline;font-weight:800}
 [data-mode="dark"] .off-bar{background:rgba(240,196,80,.14);border-color:rgba(240,196,80,.35);color:#f2d79a}
+
+/* خطوة الفصل الدراسي بين الصف والوحدات */
+.term-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:14px;color:var(--ink)}
+.term-head b{font-weight:800;font-size:15px}
+.term-head .mini-btn{margin-inline-start:auto;text-decoration:none;display:inline-flex;align-items:center}

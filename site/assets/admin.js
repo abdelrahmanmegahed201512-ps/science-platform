@@ -324,47 +324,108 @@
       terms.map(function (k) { return chip(k, E.termShort(k), E.termCount(units, k)); }).join("") + "</div>";
   }
 
+  /* ---------------- الصف ← الفصل الدراسي ← الوحدات ----------------
+     نفس ترتيب الطالب: الفصل خطوة ظاهرة بعد الصف، والصف اللي فيه فصل
+     واحد بس بيعدّي على الوحدات على طول. */
   function screenGrade(gradeId) {
     API.getGrade(gradeId).then(function (grade) {
       if (!grade) { location.hash = "#/stages"; return; }
-      drill({
-        title: grade.name, sub: "الوحدات", back: "#/stage/" + grade.stage_id, heading: "الوحدات", addLabel: "وحدة",
-        load: function () { return API.listUnits(gradeId); },
-        empty: "ضيف أول وحدة في الصف ده.",
-        emptyFiltered: "مفيش وحدات في الفصل ده لسه — اضغط «+ وحدة» وهتتضاف في نفس الفصل المختار.",
-        head: function (units) { return termChipsHtml(gradeId, units); },
-        filter: function (u) {
-          var cur = GT[gradeId] || "all";
-          return cur === "all" || E.termOf(u) === cur;
-        },
-        row: function (u) {
-          return {
-            title: u.title, sub: u.description || "",
-            badge: '<span class="pill">' + esc(E.termShort(u.term)) + "</span>" +
-              (u.is_published === false ? '<span class="pill warn">مخفي</span>' : "")
-          };
-        },
-        onOpen: function (u) { location.hash = "#/unit/" + u.id; },
-        footer: '<div class="section" style="margin-top:16px"><div class="list">' +
-          '<a class="row" href="#/grade/' + gradeId + '/materials" style="text-decoration:none;color:inherit">' +
-          '<div class="ico">' + icon("upload", 17) + "</div>" +
-          '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
-          '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>",
-        onAdd: function () { editUnit(null, gradeId); },
-        onEdit: function (u) { editUnit(u, gradeId); },
-        onDelete: function (u) {
-          deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGrade(gradeId); });
-        },
-        after: function () {
-          view.querySelectorAll("[data-tchip]").forEach(function (b) {
-            b.onclick = function () { GT[gradeId] = b.getAttribute("data-tchip"); screenGrade(gradeId); };
-          });
-        }
+      return API.listUnits(gradeId).then(function (units) {
+        var all = units || [];
+        var terms = E.termsIn(all);
+        if (terms.length <= 1) return gradeTermUnits(grade, all, terms[0] || "term1");
+        return gradeTermPicker(grade, all, terms);
       });
     }).catch(function (e) {
       view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
     });
   }
+
+  function gradeTermPicker(grade, all, terms) {
+    var gradeId = grade.id;
+    setTop(grade.name, "الفصل الدراسي", "#/stage/" + grade.stage_id);
+    var html = '<div class="sec-head"><h2>اختار الفصل الدراسي</h2>' +
+      '<button class="btn btn-primary btn-sm" id="addBtn">+ وحدة</button></div>' +
+      '<div class="section"><div class="list">';
+    terms.forEach(function (k) {
+      var n = E.termCount(all, k);
+      html += '<a class="manage-row" href="#/grade/' + esc(gradeId) + "/term/" + esc(k) + '" style="text-decoration:none;color:inherit">' +
+        '<div class="body"><b>' + esc(E.termShort(k)) + "</b><span>" + n + " وحدة</span></div>" +
+        '<span class="pill">' + n + '</span><div class="arrow">' + icon("next", 18) + "</div></a>";
+    });
+    html += '<a class="manage-row" href="#/grade/' + esc(gradeId) + '/term/all" style="text-decoration:none;color:inherit">' +
+      '<div class="body"><b>كل الوحدات</b><span>الفصلين مع بعض — للإدارة والترتيب</span></div>' +
+      '<span class="pill">' + all.length + '</span><div class="arrow">' + icon("next", 18) + "</div></a>";
+    html += "</div></div>" +
+      '<div class="section" style="margin-top:16px"><div class="list">' +
+      '<a class="row" href="#/grade/' + esc(gradeId) + '/materials" style="text-decoration:none;color:inherit">' +
+      '<div class="ico">' + icon("upload", 17) + "</div>" +
+      '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
+      '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>";
+    view.innerHTML = html;
+    var ab = document.getElementById("addBtn");
+    if (ab) ab.onclick = function () { editUnit(null, gradeId); };
+  }
+
+  function screenGradeTerm(gradeId, key) {
+    var k = key === "all" ? "all" : E.termKey(key);
+    API.getGrade(gradeId).then(function (grade) {
+      if (!grade) { location.hash = "#/stages"; return; }
+      return API.listUnits(gradeId).then(function (units) {
+        var all = units || [];
+        var terms = E.termsIn(all);
+        if (k === "all" && terms.length <= 1) return gradeTermUnits(grade, all, terms[0] || "term1");
+        return gradeTermUnits(grade, all, k);
+      });
+    }).catch(function (e) {
+      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
+    });
+  }
+
+  function gradeTermUnits(grade, all, key) {
+    var gradeId = grade.id;
+    var terms = E.termsIn(all);
+    GT[gradeId] = key;
+    drill({
+      title: grade.name,
+      sub: key === "all" ? "كل الفصول · الوحدات" : E.termShort(key) + " · الوحدات",
+      back: terms.length > 1 ? "#/grade/" + gradeId : "#/stage/" + grade.stage_id,
+      heading: key === "all" ? "كل الوحدات" : "وحدات " + E.termShort(key),
+      addLabel: "وحدة",
+      load: function () { return Promise.resolve(all); },
+      empty: "ضيف أول وحدة في الصف ده.",
+      emptyFiltered: "مفيش وحدات في " + (key === "all" ? "الصف" : E.termShort(key)) + " لسه — اضغط «+ وحدة» وهتتضاف في نفس الفصل المختار.",
+      head: function () {
+        if (terms.length < 2) return "";
+        return '<div class="chips" style="flex-wrap:wrap;overflow:visible;padding:16px 16px 2px">' +
+          terms.map(function (t) {
+            return '<a class="chip' + (t === key ? " on" : "") + '" href="#/grade/' + esc(gradeId) + "/term/" + esc(t) + '" style="text-decoration:none">' +
+              esc(E.termShort(t)) + " (" + E.termCount(all, t) + ")</a>";
+          }).join("") +
+          '<a class="chip' + (key === "all" ? " on" : "") + '" href="#/grade/' + esc(gradeId) + '/term/all" style="text-decoration:none">كل الفصول (' + all.length + ")</a></div>";
+      },
+      filter: function (u) { return key === "all" || E.termOf(u) === key; },
+      row: function (u) {
+        return {
+          title: u.title, sub: u.description || "",
+          badge: '<span class="pill">' + esc(E.termShort(u.term)) + "</span>" +
+            (u.is_published === false ? '<span class="pill warn">مخفي</span>' : "")
+        };
+      },
+      onOpen: function (u) { location.hash = "#/unit/" + u.id; },
+      footer: '<div class="section" style="margin-top:16px"><div class="list">' +
+        '<a class="row" href="#/grade/' + gradeId + '/materials" style="text-decoration:none;color:inherit">' +
+        '<div class="ico">' + icon("upload", 17) + "</div>" +
+        '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
+        '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>",
+      onAdd: function () { editUnit(null, gradeId); },
+      onEdit: function (u) { editUnit(u, gradeId); },
+      onDelete: function (u) {
+        deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGradeTerm(gradeId, key); });
+      }
+    });
+  }
+
   function editUnit(u, gradeId) {
     var defTerm = u ? E.termOf(u)
       : ((GT[gradeId] && GT[gradeId] !== "all") ? GT[gradeId] : "term1");
@@ -403,7 +464,9 @@
       var unit = ctx.unit, grade = ctx.grade;
       var owner = { kind: "unit", id: unit.id, title: unit.title, gradeId: grade.id, gradeName: grade.name || "" };
       drill({
-        title: unit.title, sub: "الدروس", back: "#/grade/" + unit.grade_id, heading: "دروس الوحدة", addLabel: "درس",
+        title: unit.title, sub: "الدروس",
+        back: "#/grade/" + unit.grade_id + "/term/" + E.termOf(unit),
+        heading: "دروس الوحدة", addLabel: "درس",
         load: function () { return API.listLessons(unitId); },
         empty: "ضيف أول درس في الوحدة دي.",
         row: function (l, i) {
@@ -4463,6 +4526,7 @@
     if (p[0] === "stage") return screenStage(p[1]);
     if (p[0] === "materials") return screenMaterials();
     if (p[0] === "grade" && p[2] === "materials") return screenGradeMaterials(p[1]);
+    if (p[0] === "grade" && p[2] === "term") return screenGradeTerm(p[1], p[3]);
     if (p[0] === "grade") return screenGrade(p[1]);
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);

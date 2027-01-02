@@ -398,48 +398,111 @@
   }
 
   /* ---------------- الصف ← الوحدات (فصل دراسي واحد في المرة) ---------------- */
+  /* عدّ عربي بسيط: ١ → «واحد»، ٢ → «اتنين»، ٣+ → الرقم */
+  function arCount(n, one, two, many) {
+    n = Number(n) || 0;
+    if (n === 1) return one;
+    if (n === 2) return two;
+    return n + " " + many;
+  }
+
+  /* ---------------- الصف ← الفصل الدراسي ← الوحدات ----------------
+     الفصل الدراسي بقى خطوة ظاهرة في التنقل (مش سويتش مخفي جوه صفحة الصف):
+       المرحلة ← الصف ← الفصل ← الوحدات ← الدروس.
+     صف عنده فصل واحد بس: بنعدّي على الوحدات على طول — مفيش خطوة فاضية. */
   function renderGrade(gradeId) {
     if (!guardContent()) return;
     loading();
     Promise.all([API.getGrade(gradeId), API.listUnits(gradeId)]).then(function (res) {
       var grade = res[0], all = res[1] || [];
       if (!grade) { view.innerHTML = emptyBox("inbox", "الصف مش موجود"); return; }
-      var stageId = grade.stage_id;
-      var pick = termPick(gradeId, all);
-      var units = pick.terms.length > 1
-        ? all.filter(function (u) { return E.termOf(u) === pick.active; })
-        : all;
-      setTopbar(grade.name, pick.terms.length > 1 ? E.termShort(pick.active) + " · الوحدات" : "الوحدات", "#/stage/" + stageId);
-      return API.listLessonsForUnits(units.map(function (u) { return u.id; })).then(function (lessons) {
-        var cnt = {};
-        (lessons || []).forEach(function (l) { cnt[l.unit_id] = (cnt[l.unit_id] || 0) + 1; });
-        var html = '<div class="section" style="padding-top:18px">' +
-          '<div class="list" style="margin-bottom:14px"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
-          '<div class="ico">' + icon("upload", 17) + '</div>' +
-          '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات</span></div>' +
-          '<div class="arrow">' + ICON_NEXT + '</div></a></div>' +
-          termSwitchHtml(gradeId, all, pick.active) +
-          '<div class="section-title"><span class="dot"></span>الوحدات' +
-          '<span class="count">' + units.length + "</span></div><div class=\"list\">";
-        if (!units.length) {
-          html += emptyBox("inbox", all.length
-            ? "مفيش وحدات في " + E.termShort(pick.active) + " لسه."
-            : "لسه مفيش وحدات في الصف ده.");
-        }
-        units.forEach(function (u, ui) {
-          var draft = u.is_published === false;
-          html += '<div class="row" ' + (draft ? "" : 'data-go="#/unit/' + esc(u.id) + '"') +
-            ' style="' + (draft ? "opacity:.6" : "") + '">' +
-            '<div class="ico">' + (draft ? icon("inbox", 18) : (ui + 1)) + "</div>" +
-            '<div class="body"><b>' + esc(u.title) + "</b><span>" +
-            (draft ? "قريبًا" : ((cnt[u.id] || 0) + " دروس" + (u.description ? " · " + esc(u.description) : ""))) +
-            "</span></div>" + (draft ? "" : '<div class="arrow">' + ICON_NEXT + "</div>") + "</div>";
-        });
-        html += "</div></div>";
-        view.innerHTML = html;
-        bindGo();
-        bindTerm(gradeId, function () { renderGrade(gradeId); });
+      var terms = E.termsIn(all);
+      if (terms.length <= 1) return renderTermUnits(grade, all, terms[0] || "term1");
+      return renderTermPicker(grade, all, terms);
+    }).catch(fail);
+  }
+
+  /* خطوة الفصل: كارت لكل فصل فيه عدد الوحدات والدروس */
+  function renderTermPicker(grade, all, terms) {
+    var gradeId = grade.id;
+    return API.listLessonsForUnits(all.map(function (u) { return u.id; })).then(function (lessons) {
+      var lc = {};
+      (lessons || []).forEach(function (l) { lc[l.unit_id] = (lc[l.unit_id] || 0) + 1; });
+      var last = termMem(gradeId);
+      setTopbar(grade.name, "الفصل الدراسي", "#/stage/" + grade.stage_id);
+      var html = '<div class="section" style="padding-top:16px">' +
+        '<div class="section-title"><span class="dot"></span>اختار الفصل الدراسي' +
+        '<span class="count">' + terms.length + "</span></div><div class=\"list\">";
+      terms.forEach(function (k) {
+        var us = all.filter(function (u) { return E.termOf(u) === k; });
+        var nl = us.reduce(function (m, u) { return m + (lc[u.id] || 0); }, 0);
+        html += '<a class="row" href="#/grade/' + esc(gradeId) + "/term/" + esc(k) + '" style="text-decoration:none;color:inherit">' +
+          '<div class="ico">' + (k === "term2" ? "٢" : "١") + "</div>" +
+          '<div class="body"><b>' + esc(E.termShort(k)) + "</b><span>" +
+          arCount(us.length, "وحدة واحدة", "وحدتين", "وحدات") + " · " +
+          arCount(nl, "درس واحد", "درسين", "دروس") + (k === last ? " · آخر اختيار" : "") +
+          "</span></div>" +
+          '<div class="arrow">' + ICON_NEXT + "</div></a>";
       });
+      html += "</div>" +
+        '<div class="list" style="margin-top:14px"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
+        '<div class="ico">' + icon("upload", 17) + '</div>' +
+        '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات</span></div>' +
+        '<div class="arrow">' + ICON_NEXT + "</div></a></div></div>";
+      view.innerHTML = html;
+      bindGo();
+    });
+  }
+
+  /* وحدات فصل معيّن */
+  function renderTermUnits(grade, all, key) {
+    var gradeId = grade.id;
+    var terms = E.termsIn(all);
+    var units = all.filter(function (u) { return E.termOf(u) === key; });
+    termRemember(gradeId, key);
+    setTopbar(grade.name, E.termShort(key) + " · الوحدات",
+      terms.length > 1 ? "#/grade/" + gradeId : "#/stage/" + grade.stage_id);
+    return API.listLessonsForUnits(units.map(function (u) { return u.id; })).then(function (lessons) {
+      var cnt = {};
+      (lessons || []).forEach(function (l) { cnt[l.unit_id] = (cnt[l.unit_id] || 0) + 1; });
+      var html = '<div class="section" style="padding-top:16px">' +
+        '<div class="term-head"><b>' + esc(E.termShort(key)) + "</b>" +
+        (terms.length > 1 ? '<a class="mini-btn" href="#/grade/' + esc(gradeId) + '">تغيير الفصل</a>' : "") +
+        "</div>" +
+        '<div class="list" style="margin-bottom:14px"><a class="row" href="#/materials" style="text-decoration:none;color:inherit">' +
+        '<div class="ico">' + icon("upload", 17) + '</div>' +
+        '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات</span></div>' +
+        '<div class="arrow">' + ICON_NEXT + '</div></a></div>' +
+        '<div class="section-title"><span class="dot"></span>الوحدات' +
+        '<span class="count">' + units.length + "</span></div><div class=\"list\">";
+      if (!units.length) {
+        html += emptyBox("inbox", all.length
+          ? "مفيش وحدات في " + E.termShort(key) + " لسه."
+          : "لسه مفيش وحدات في الصف ده.");
+      }
+      units.forEach(function (u, ui) {
+        var draft = u.is_published === false;
+        html += '<div class="row" ' + (draft ? "" : 'data-go="#/unit/' + esc(u.id) + '"') +
+          ' style="' + (draft ? "opacity:.6" : "") + '">' +
+          '<div class="ico">' + (draft ? icon("inbox", 18) : (ui + 1)) + "</div>" +
+          '<div class="body"><b>' + esc(u.title) + "</b><span>" +
+          (draft ? "قريبًا" : (arCount(cnt[u.id] || 0, "درس واحد", "درسين", "دروس") + (u.description ? " · " + esc(u.description) : ""))) +
+          "</span></div>" + (draft ? "" : '<div class="arrow">' + ICON_NEXT + "</div>") + "</div>";
+      });
+      html += "</div></div>";
+      view.innerHTML = html;
+      bindGo();
+    });
+  }
+
+  /* رابط مباشر لفصل معيّن: #/grade/<id>/term/<key> */
+  function renderGradeTerm(gradeId, key) {
+    if (!guardContent()) return;
+    loading();
+    Promise.all([API.getGrade(gradeId), API.listUnits(gradeId)]).then(function (res) {
+      var grade = res[0], all = res[1] || [];
+      if (!grade) { view.innerHTML = emptyBox("inbox", "الصف مش موجود"); return; }
+      return renderTermUnits(grade, all, E.termKey(key));
     }).catch(fail);
   }
 
@@ -450,7 +513,8 @@
     Promise.all([API.getUnit(unitId)]).then(function (res) {
       var unit = res[0];
       if (!unit) { view.innerHTML = emptyBox("inbox", "الوحدة مش موجودة"); return; }
-      setTopbar(unit.title, E.termShort(unit.term) + " · الدروس", "#/grade/" + unit.grade_id);
+      setTopbar(unit.title, E.termShort(unit.term) + " · الدروس",
+        "#/grade/" + unit.grade_id + "/term/" + E.termOf(unit));
       return Promise.all([
         API.listLessons(unitId),
         API.listUnitQuizzes(unitId).catch(function () { return []; }),
@@ -2116,7 +2180,7 @@
       if (p[0] === "homework") return renderHomework();
       if (p[0] === "offline") return renderOffline();
       if (p[0] === "stage") return renderStage(p[1]);
-      if (p[0] === "grade") return renderGrade(p[1]);
+      if (p[0] === "grade") return p[2] === "term" ? renderGradeTerm(p[1], p[3]) : renderGrade(p[1]);
       if (p[0] === "lesson") return p[2] === "quiz" ? renderQuiz(p[1], p[3]) : renderLesson(p[1]);
       if (p[0] === "unit") return p[2] === "quiz" ? renderUnitQuiz(p[1], p[3]) : renderUnit(p[1]);
       return renderHome();
