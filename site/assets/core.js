@@ -181,22 +181,46 @@
     });
   }
 
-  function ensureToken() {
-    if (!session) return Promise.resolve(ANON);
-    if (session.expires_at && session.expires_at - 60 > Date.now() / 1000) {
-      return Promise.resolve(session.access_token);
-    }
-    return fetchJSON(BASE + "/auth/v1/token?grant_type=refresh_token", {
+  /* تجديد التوكن: طلب واحد بس في المرة.
+     Supabase بيدوّر الـrefresh_token مع كل تجديد، فلو أكتر من نداء طلبوا
+     التجديد في نفس اللحظة، واحد بس بيكسب والباقي بياخدوا توكن محروق —
+     وكان الكود القديم بيمسح الجلسة عند أي فشل، فالطالب/المدرس بيتطرد. */
+  var refreshP = null;
+  function refreshToken() {
+    if (refreshP) return refreshP;
+    if (!session || !session.refresh_token) return Promise.resolve(null);
+    var rt = session.refresh_token;
+    refreshP = fetchJSON(BASE + "/auth/v1/token?grant_type=refresh_token", {
       method: "POST",
       headers: { apikey: ANON, "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: session.refresh_token })
-    }).then(function (r) { applyAuth(r); return session.access_token; })
-      .catch(function () { saveSession(null); return ANON; });
+      body: JSON.stringify({ refresh_token: rt })
+    }).then(function (r) { applyAuth(r); return r; })
+      .catch(function (e) {
+        /* رفض صريح من خدمة الدخول = التوكن نفسه خلص. أي حاجة تانية
+           (شبكة، سيرفر وقع، مهلة) مش سبب لمسح جلسة حد. */
+        var st = e && e.status;
+        if (st === 400 || st === 401) {
+          /* متمسحش جلسة أحدث ممكن تاب تاني يكون حفظها */
+          if (session && session.refresh_token === rt) saveSession(null);
+        }
+        return null;
+      })
+      .finally(function () { refreshP = null; });
+    return refreshP;
+  }
+  function ensureToken(force) {
+    if (!session) return Promise.resolve(ANON);
+    if (!force && session.expires_at && session.expires_at - 60 > Date.now() / 1000) {
+      return Promise.resolve(session.access_token);
+    }
+    return refreshToken().then(function () {
+      return (session && session.access_token) || ANON;
+    });
   }
 
   function rest(path, opts) {
     opts = opts || {};
-    return ensureToken().then(function (token) {
+    function send(token) {
       var headers = Object.assign({
         apikey: ANON,
         Authorization: "Bearer " + token
@@ -211,9 +235,18 @@
         method: opts.method || "GET",
         headers: headers,
         body: body
-      }).catch(function (e) {
-        if (e && (e.status === 401 || e.status === 403)) saveSession(null);
-        throw e;
+      });
+    }
+    return ensureToken().then(function (token) {
+      return send(token).catch(function (e) {
+        /* 401 = التوكن مش مقبول. بنجرّب تجديد مرة واحدة وبعدين نعيد الطلب.
+           403 = «مش مسموح» (RLS أو صلاحية جدول) — مش معناها إن الجلسة بايظة،
+           وكان مسح الجلسة هنا هو اللي بيطرد المدرس من لوحة التحكم. */
+        if (!e || e.status !== 401) throw e;
+        return ensureToken(true).then(function (t2) {
+          if (!t2 || t2 === ANON || t2 === token) throw e;
+          return send(t2);
+        });
       });
     });
   }

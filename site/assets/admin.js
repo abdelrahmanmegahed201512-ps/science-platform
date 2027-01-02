@@ -4562,11 +4562,26 @@
   if (!E.LIVE) {
     start();
   } else if (E.hasSession()) {
+    /* التحقق من الجلسة عند فتح اللوحة.
+       ممنوع نطرد المدرس بسبب خطأ شبكة أو خطأ في جدول — ده كان بيخلي
+       الدخول يضيع لوحده. بنطرده بس لما السيرفر يقول صريح إنه مش مدرس. */
     API.whoami().then(function (me) {
       if (me && me.kind === "teacher") return start();
-      E.logout();
-      screenLogin();
-    }).catch(function () { E.logout(); screenLogin(); });
+      if (me && me.kind && me.kind !== "teacher") { E.logout(); screenLogin(); return; }
+      sessionRetry();
+    }).catch(function (e) {
+      sessionRetry(e);
+    });
+    function sessionRetry(e) {
+      view.innerHTML = '<div class="error-box">تعذّر التحقق من الجلسة' +
+        (e && e.message ? ": " + esc(e.message) : "") +
+        '<br><br><button class="btn btn-primary" id="sessRetry">إعادة المحاولة</button>' +
+        ' <button class="btn" id="sessOut">خروج وإدخال تاني</button></div>';
+      var r = document.getElementById("sessRetry");
+      if (r) r.onclick = function () { location.reload(); };
+      var o = document.getElementById("sessOut");
+      if (o) o.onclick = function () { E.logout(); location.reload(); };
+    }
   } else {
     screenLogin();
   }
