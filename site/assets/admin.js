@@ -324,108 +324,47 @@
       terms.map(function (k) { return chip(k, E.termShort(k), E.termCount(units, k)); }).join("") + "</div>";
   }
 
-  /* ---------------- الصف ← الفصل الدراسي ← الوحدات ----------------
-     نفس ترتيب الطالب: الفصل خطوة ظاهرة بعد الصف، والصف اللي فيه فصل
-     واحد بس بيعدّي على الوحدات على طول. */
   function screenGrade(gradeId) {
     API.getGrade(gradeId).then(function (grade) {
       if (!grade) { location.hash = "#/stages"; return; }
-      return API.listUnits(gradeId).then(function (units) {
-        var all = units || [];
-        var terms = E.termsIn(all);
-        if (terms.length <= 1) return gradeTermUnits(grade, all, terms[0] || "term1");
-        return gradeTermPicker(grade, all, terms);
+      drill({
+        title: grade.name, sub: "الوحدات", back: "#/stage/" + grade.stage_id, heading: "الوحدات", addLabel: "وحدة",
+        load: function () { return API.listUnits(gradeId); },
+        empty: "ضيف أول وحدة في الصف ده.",
+        emptyFiltered: "مفيش وحدات في الفصل ده لسه — اضغط «+ وحدة» وهتتضاف في نفس الفصل المختار.",
+        head: function (units) { return termChipsHtml(gradeId, units); },
+        filter: function (u) {
+          var cur = GT[gradeId] || "all";
+          return cur === "all" || E.termOf(u) === cur;
+        },
+        row: function (u) {
+          return {
+            title: u.title, sub: u.description || "",
+            badge: '<span class="pill">' + esc(E.termShort(u.term)) + "</span>" +
+              (u.is_published === false ? '<span class="pill warn">مخفي</span>' : "")
+          };
+        },
+        onOpen: function (u) { location.hash = "#/unit/" + u.id; },
+        footer: '<div class="section" style="margin-top:16px"><div class="list">' +
+          '<a class="row" href="#/grade/' + gradeId + '/materials" style="text-decoration:none;color:inherit">' +
+          '<div class="ico">' + icon("upload", 17) + "</div>" +
+          '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
+          '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>",
+        onAdd: function () { editUnit(null, gradeId); },
+        onEdit: function (u) { editUnit(u, gradeId); },
+        onDelete: function (u) {
+          deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGrade(gradeId); });
+        },
+        after: function () {
+          view.querySelectorAll("[data-tchip]").forEach(function (b) {
+            b.onclick = function () { GT[gradeId] = b.getAttribute("data-tchip"); screenGrade(gradeId); };
+          });
+        }
       });
     }).catch(function (e) {
       view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
     });
   }
-
-  function gradeTermPicker(grade, all, terms) {
-    var gradeId = grade.id;
-    setTop(grade.name, "الفصل الدراسي", "#/stage/" + grade.stage_id);
-    var html = '<div class="sec-head"><h2>اختار الفصل الدراسي</h2>' +
-      '<button class="btn btn-primary btn-sm" id="addBtn">+ وحدة</button></div>' +
-      '<div class="section"><div class="list">';
-    terms.forEach(function (k) {
-      var n = E.termCount(all, k);
-      html += '<a class="manage-row" href="#/grade/' + esc(gradeId) + "/term/" + esc(k) + '" style="text-decoration:none;color:inherit">' +
-        '<div class="body"><b>' + esc(E.termShort(k)) + "</b><span>" + n + " وحدة</span></div>" +
-        '<span class="pill">' + n + '</span><div class="arrow">' + icon("next", 18) + "</div></a>";
-    });
-    html += '<a class="manage-row" href="#/grade/' + esc(gradeId) + '/term/all" style="text-decoration:none;color:inherit">' +
-      '<div class="body"><b>كل الوحدات</b><span>الفصلين مع بعض — للإدارة والترتيب</span></div>' +
-      '<span class="pill">' + all.length + '</span><div class="arrow">' + icon("next", 18) + "</div></a>";
-    html += "</div></div>" +
-      '<div class="section" style="margin-top:16px"><div class="list">' +
-      '<a class="row" href="#/grade/' + esc(gradeId) + '/materials" style="text-decoration:none;color:inherit">' +
-      '<div class="ico">' + icon("upload", 17) + "</div>" +
-      '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
-      '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>";
-    view.innerHTML = html;
-    var ab = document.getElementById("addBtn");
-    if (ab) ab.onclick = function () { editUnit(null, gradeId); };
-  }
-
-  function screenGradeTerm(gradeId, key) {
-    var k = key === "all" ? "all" : E.termKey(key);
-    API.getGrade(gradeId).then(function (grade) {
-      if (!grade) { location.hash = "#/stages"; return; }
-      return API.listUnits(gradeId).then(function (units) {
-        var all = units || [];
-        var terms = E.termsIn(all);
-        if (k === "all" && terms.length <= 1) return gradeTermUnits(grade, all, terms[0] || "term1");
-        return gradeTermUnits(grade, all, k);
-      });
-    }).catch(function (e) {
-      view.innerHTML = '<div class="error-box">' + esc(e.message || e) + "</div>";
-    });
-  }
-
-  function gradeTermUnits(grade, all, key) {
-    var gradeId = grade.id;
-    var terms = E.termsIn(all);
-    GT[gradeId] = key;
-    drill({
-      title: grade.name,
-      sub: key === "all" ? "كل الفصول · الوحدات" : E.termShort(key) + " · الوحدات",
-      back: terms.length > 1 ? "#/grade/" + gradeId : "#/stage/" + grade.stage_id,
-      heading: key === "all" ? "كل الوحدات" : "وحدات " + E.termShort(key),
-      addLabel: "وحدة",
-      load: function () { return Promise.resolve(all); },
-      empty: "ضيف أول وحدة في الصف ده.",
-      emptyFiltered: "مفيش وحدات في " + (key === "all" ? "الصف" : E.termShort(key)) + " لسه — اضغط «+ وحدة» وهتتضاف في نفس الفصل المختار.",
-      head: function () {
-        if (terms.length < 2) return "";
-        return '<div class="chips" style="flex-wrap:wrap;overflow:visible;padding:16px 16px 2px">' +
-          terms.map(function (t) {
-            return '<a class="chip' + (t === key ? " on" : "") + '" href="#/grade/' + esc(gradeId) + "/term/" + esc(t) + '" style="text-decoration:none">' +
-              esc(E.termShort(t)) + " (" + E.termCount(all, t) + ")</a>";
-          }).join("") +
-          '<a class="chip' + (key === "all" ? " on" : "") + '" href="#/grade/' + esc(gradeId) + '/term/all" style="text-decoration:none">كل الفصول (' + all.length + ")</a></div>";
-      },
-      filter: function (u) { return key === "all" || E.termOf(u) === key; },
-      row: function (u) {
-        return {
-          title: u.title, sub: u.description || "",
-          badge: '<span class="pill">' + esc(E.termShort(u.term)) + "</span>" +
-            (u.is_published === false ? '<span class="pill warn">مخفي</span>' : "")
-        };
-      },
-      onOpen: function (u) { location.hash = "#/unit/" + u.id; },
-      footer: '<div class="section" style="margin-top:16px"><div class="list">' +
-        '<a class="row" href="#/grade/' + gradeId + '/materials" style="text-decoration:none;color:inherit">' +
-        '<div class="ico">' + icon("upload", 17) + "</div>" +
-        '<div class="body"><b>مذكرات وامتحانات الصف</b><span>شرح · مراجعة · أسئلة · امتحانات — تظهر لكل طلبة الصف</span></div>' +
-        '<div class="arrow">' + icon("next", 18) + "</div></a></div></div>",
-      onAdd: function () { editUnit(null, gradeId); },
-      onEdit: function (u) { editUnit(u, gradeId); },
-      onDelete: function (u) {
-        deleteRow("units", u.id, "الوحدة «" + u.title + "» هتتشال معاها كل دروسها. متأكد؟", function () { screenGradeTerm(gradeId, key); });
-      }
-    });
-  }
-
   function editUnit(u, gradeId) {
     var defTerm = u ? E.termOf(u)
       : ((GT[gradeId] && GT[gradeId] !== "all") ? GT[gradeId] : "term1");
@@ -464,9 +403,7 @@
       var unit = ctx.unit, grade = ctx.grade;
       var owner = { kind: "unit", id: unit.id, title: unit.title, gradeId: grade.id, gradeName: grade.name || "" };
       drill({
-        title: unit.title, sub: "الدروس",
-        back: "#/grade/" + unit.grade_id + "/term/" + E.termOf(unit),
-        heading: "دروس الوحدة", addLabel: "درس",
+        title: unit.title, sub: "الدروس", back: "#/grade/" + unit.grade_id, heading: "دروس الوحدة", addLabel: "درس",
         load: function () { return API.listLessons(unitId); },
         empty: "ضيف أول درس في الوحدة دي.",
         row: function (l, i) {
@@ -3219,9 +3156,10 @@
         }).join("") + "</select></div>" +
         '<div class="field"><label>اسم الملف اللي هيظهر للطلبة (اختياري)</label>' +
         '<input type="text" id="mkTitle" placeholder="مثال: مراجعة الوحدة الأولى"></div>' +
-        '<div class="up-box"><input type="file" id="mkFile" accept="application/pdf">' +
-        '<label for="mkFile"><span class="ic">' + icon("upload", 22) + "</span>ارفع ملف PDF</label>" +
-        '<div class="hint" style="margin-top:6px">أقصى حجم 50 ميجا · PDF بس</div></div>' +
+        '<div class="up-box"><input type="file" id="mkFile" accept="application/pdf" multiple>' +
+        '<label for="mkFile"><span class="ic">' + icon("upload", 22) + "</span>ارفع ملفات PDF (تقدر تختار أكتر من ملف مرة واحدة)</label>" +
+        '<div class="hint" style="margin-top:6px">أقصى حجم 50 ميجا للملف · PDF بس · كل الملفات المختارة بتروح لنفس النوع والفصل اللي فوق</div></div>' +
+        '<div id="mkProg" class="hint" style="margin-top:8px;display:none;white-space:pre-wrap"></div>' +
         "</div>";
 
       /* الملفات المرفوعة، مجمّعة بالنوع */
@@ -3278,39 +3216,91 @@
         };
       });
 
-      /* الرفع */
+      /* الرفع — ملفات متعددة: واحد ورا التاني على نفس النوع والفصل */
       var fileInput = document.getElementById("mkFile");
+      var progBox = document.getElementById("mkProg");
+      var busy = false;
+
+      function normTitle(s) {
+        return String(s == null ? "" : s)
+          .replace(/[أإآ]/g, "ا")
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+      }
+      function setProg(txt) {
+        if (!progBox) return;
+        progBox.style.display = txt ? "" : "none";
+        progBox.textContent = txt || "";
+      }
+
       fileInput.onchange = function () {
-        var f = fileInput.files && fileInput.files[0];
-        if (!f) return;
-        if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { toast("الملف لازم يكون PDF"); fileInput.value = ""; return; }
-        if (f.size > 50 * 1024 * 1024) { toast("الملف أكبر من 50 ميجا"); fileInput.value = ""; return; }
-        var title = (document.getElementById("mkTitle").value || "").trim() || f.name.replace(/\.pdf$/i, "");
+        if (busy) return;
+        var files = Array.prototype.slice.call(fileInput.files || []);
+        if (!files.length) return;
+
         var termSel = E.termKey((document.getElementById("mkTerm") || {}).value);
         MK_TERM = termSel;
+        var titleInput = document.getElementById("mkTitle");
+        var singleTitle = (titleInput && titleInput.value || "").trim();
+        var kind = picked;
+
+        var okCount = 0, skipCount = 0, failList = [];
+        var usedTitles = mats.map(function (m) { return normTitle(m.title); });
+        var pos = nextPos(mats);
+        var idx = 0;
+
+        busy = true;
         fileInput.disabled = true;
-        toast("جاري رفع الملف…");
-        var upPath = null;
-        API.upload(f, "materials").then(function (path) {
-          upPath = path;
-          return API.create("grade_materials", {
-            grade_id: gradeId, kind: picked, title: title, storage_path: path,
-            size_bytes: f.size, is_published: true, position: nextPos(mats), term: termSel
-          });
-        }).then(function (row) {
-          toast("اترفع — بنعمل النسخة الموسومة…");
-          return stampMaterial(row).then(function (res) {
-            if (res === "stamped") toast("تم الرفع والوسم — الطلبة هيشوفوا النسخة الموسومة");
-            else if (res === "no-book") toast("اترفع — بس الوسم محتاج تحديث للصفحة");
-            else toast("اترفع، بس الوسم ما اتعملش: " + res);
-            screenGradeMaterials(gradeId);
-          });
-        }).catch(function (e) {
-          if (upPath) API.deleteStorage(upPath).catch(function () {});
+        setProg("جاري الرفع… 0 من " + files.length);
+
+        function finish() {
+          busy = false;
           fileInput.disabled = false;
           fileInput.value = "";
-          toast("مشكلة: " + mkErr(e));
-        });
+          var msg = "خلص: " + okCount + " ملف اترفع";
+          if (skipCount) msg += " · " + skipCount + " موجود قبل كده واتخطى";
+          if (failList.length) msg += " · " + failList.length + " فشل: " + failList.join("، ");
+          setProg(msg);
+          toast(msg.length > 140 ? msg.slice(0, 140) + "…" : msg);
+          if (okCount) screenGradeMaterials(gradeId);
+          else if (titleInput) titleInput.value = "";
+        }
+
+        function next() {
+          if (idx >= files.length) return finish();
+          var f = files[idx];
+          idx++;
+          setProg("جاري الرفع… " + idx + " من " + files.length + " — " + f.name);
+
+          if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { failList.push(f.name + " (مش PDF)"); return next(); }
+          if (f.size > 50 * 1024 * 1024) { failList.push(f.name + " (أكبر من 50 ميجا)"); return next(); }
+
+          var title = (files.length === 1 && singleTitle) ? singleTitle : f.name.replace(/\.pdf$/i, "");
+          if (usedTitles.indexOf(normTitle(title)) >= 0) { skipCount++; return next(); }
+
+          API.upload(f, "materials").then(function (path) {
+            return API.create("grade_materials", {
+              grade_id: gradeId, kind: kind, title: title, storage_path: path,
+              size_bytes: f.size, is_published: true, position: pos, term: termSel
+            }).then(function (row) {
+              okCount++;
+              usedTitles.push(normTitle(title));
+              pos++;
+              mats.push(row);
+              return stampMaterial(row).catch(function () { return "failed"; });
+            }, function (err) {
+              return API.deleteStorage(path).catch(function () {}).then(function () { throw err; });
+            });
+          }).then(function () {
+            next();
+          }).catch(function (e) {
+            failList.push(f.name + " (" + String(mkErr(e) || "").replace(/\s+/g, " ").slice(0, 60) + ")");
+            next();
+          });
+        }
+
+        next();
       };
 
       /* إظهار / إخفاء */
@@ -4526,7 +4516,6 @@
     if (p[0] === "stage") return screenStage(p[1]);
     if (p[0] === "materials") return screenMaterials();
     if (p[0] === "grade" && p[2] === "materials") return screenGradeMaterials(p[1]);
-    if (p[0] === "grade" && p[2] === "term") return screenGradeTerm(p[1], p[3]);
     if (p[0] === "grade") return screenGrade(p[1]);
     if (p[0] === "unit") return screenUnit(p[1]);
     if (p[0] === "lesson") return screenLesson(p[1]);
