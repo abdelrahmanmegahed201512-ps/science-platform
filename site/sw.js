@@ -9,7 +9,7 @@
    (أو من اللوحة: إعدادات ← إلغاء الأوفلاين على هذا الجهاز).
    ========================================================= */
 
-var VERSION = "v3";
+var VERSION = "v4";
 var SHELL_CACHE = "edu-shell-" + VERSION;   /* صفحة الطالب + ملفاتها */
 var MEDIA_CACHE = "edu-media-" + VERSION;   /* ملفات الدروس (PDF) */
 var KEEP = [SHELL_CACHE, MEDIA_CACHE];
