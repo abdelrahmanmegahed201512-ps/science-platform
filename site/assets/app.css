@@ -47,6 +47,7 @@
   --mk-review-bg:#e5e9fd;    --mk-review-ink:#4338ca;
   --mk-questions-bg:#fdf1d6; --mk-questions-ink:#b45309;
   --mk-exams-bg:#fde4e4;     --mk-exams-ink:#b91c1c;
+  --mk-book-bg:#e8f1ff;      --mk-book-ink:#1d4ed8;
   --radius:18px;
   --shadow:0 1px 2px rgba(15,23,42,.04),0 10px 26px -16px rgba(15,23,42,.28);
   --safe:env(safe-area-inset-bottom,0px);
@@ -114,6 +115,7 @@ html[data-mode="dark"]{
   --mk-review-bg:rgba(99,102,241,.22);    --mk-review-ink:#a5b4fc;
   --mk-questions-bg:rgba(245,158,11,.18); --mk-questions-ink:#fcd34d;
   --mk-exams-bg:rgba(248,113,113,.18);    --mk-exams-ink:#fca5a5;
+  --mk-book-bg:rgba(96,165,250,.20);      --mk-book-ink:#93c5fd;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 14px 30px -18px rgba(0,0,0,.75);
 }
 html[data-mode="dark"]{--brand-ink:#5eead4}
@@ -990,6 +992,7 @@ html[data-mode="dark"] .lesson-memo .lm-h{color:var(--brand-light)}
 .mk-review{background:var(--mk-review-bg);color:var(--mk-review-ink)}
 .mk-questions{background:var(--mk-questions-bg);color:var(--mk-questions-ink)}
 .mk-exams{background:var(--mk-exams-bg);color:var(--mk-exams-ink)}
+.mk-book{background:var(--mk-book-bg);color:var(--mk-book-ink)}
 .mat-row{cursor:pointer}
 .mat-row .body b{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 html[data-mode="dark"] .dl-btn{color:var(--brand-ink)}
@@ -1079,8 +1082,3 @@ html[data-mode="dark"] .btn-wa{background:#1f8f4d;color:#eafff1;border-color:#25
 .off-bar svg{flex:none}
 .off-bar a{color:inherit;text-decoration:underline;font-weight:800}
 [data-mode="dark"] .off-bar{background:rgba(240,196,80,.14);border-color:rgba(240,196,80,.35);color:#f2d79a}
-
-/* خطوة الفصل الدراسي بين الصف والوحدات */
-.term-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:14px;color:var(--ink)}
-.term-head b{font-weight:800;font-size:15px}
-.term-head .mini-btn{margin-inline-start:auto;text-decoration:none;display:inline-flex;align-items:center}

@@ -10,6 +10,9 @@
   var ANON = String(CFG.SUPABASE_ANON_KEY || "").trim();
   var BUCKET = CFG.BUCKET || "media";
   var BUCKET_PUBLIC = CFG.BUCKET_PUBLIC || "public-assets";
+  /* كتاب الأضواء في مخزن خاص لوحده: الطالب المسجّل بس هو اللي يقدر يفتحه،
+     ومحدش يقدر يوصله برابط عام. */
+  var BUCKET_BOOKS = CFG.BUCKET_BOOKS || "books";
   var LIVE = !!(BASE && ANON);
   /* لو الإعدادات فيها القيم الافتراضية اللي في الشرح، اعتبرها «معاينة»
      ومتحاولش أي اتصال بالشبكة — عشان ما يظهرش «Failed to fetch». */
@@ -267,13 +270,13 @@
     return ascii + "-" + shortHash(base) + ext;
   }
 
-  function publicUrl(path) {
+  function publicUrl(path, bucket) {
     if (!path) return "";
     var p = String(path);
     if (/^https?:/i.test(p)) return p;
     if (p.indexOf("demo:") === 0) return "";
     if (p.indexOf("assets/") === 0) return p;
-    return BASE + "/storage/v1/object/public/" + BUCKET_PUBLIC + "/" + storagePath(p);
+    return BASE + "/storage/v1/object/public/" + (bucket || BUCKET_PUBLIC) + "/" + storagePath(p);
   }
   /* الرفع: اسم الملف الأصلي (منظّف) مش id عشوائي، ولو الاسم موجود بنضيف (2) و(3)
      بدل ما نكتب فوق ملف قديم. بيرجّع المسار الحقيقي اللي اتخزن، وده اللي بيتكتب
@@ -1091,8 +1094,11 @@
     { key: "explain",   label: "شرح",      ic: "book",    cls: "mk-explain" },
     { key: "review",    label: "مراجعة",   ic: "refresh", cls: "mk-review" },
     { key: "questions", label: "أسئلة",    ic: "pen",     cls: "mk-questions" },
-    { key: "exams",     label: "امتحانات", ic: "quiz",    cls: "mk-exams" }
+    { key: "exams",     label: "امتحانات", ic: "quiz",    cls: "mk-exams" },
+    /* كتاب الأضواء: مخزن خاص (books) بيتفتح برابط موقّع للطالب المسجّل بس */
+    { key: "book",      label: "كتاب الأضواء", ic: "book", cls: "mk-book" }
   ];
+  function isBookKind(k) { return k === "book"; }
   function materialKind(k) {
     for (var i = 0; i < MATERIAL_KINDS.length; i++) {
       if (MATERIAL_KINDS[i].key === k) return MATERIAL_KINDS[i];
@@ -2435,15 +2441,16 @@
     deleteStorage: deleteStorage,
     publicUrl: publicUrl,
 
-    fileUrl: function (path) {
+    fileUrl: function (path, bucket) {
       var p = String(path || "");
+      var bk = bucket || BUCKET;
       if (!p) return Promise.resolve("");
       if (p.indexOf("assets/") === 0) return Promise.resolve(p);
       if (/^https?:/i.test(p)) return Promise.resolve(p);
       if (p.indexOf("demo:") === 0) return Promise.resolve("");
-      if (!LIVE || DEMO_ONLY || !PRIVATE_FILES) return Promise.resolve(publicUrl(p));
+      if (!LIVE || DEMO_ONLY || !PRIVATE_FILES) return Promise.resolve(publicUrl(p, bk));
       return ensureToken().then(function (token) {
-        return fetchJSON(BASE + "/storage/v1/object/sign/" + BUCKET + "/" + storagePath(p), {
+        return fetchJSON(BASE + "/storage/v1/object/sign/" + bk + "/" + storagePath(p), {
           method: "POST",
           headers: { apikey: ANON, Authorization: "Bearer " + token, "Content-Type": "application/json" },
           body: JSON.stringify({ expiresIn: 900 })
@@ -2799,6 +2806,8 @@
     LIVE: LIVE,
     PRIVATE_FILES: PRIVATE_FILES,
     BUCKET: BUCKET,
+    BUCKET_BOOKS: BUCKET_BOOKS,
+    isBookKind: isBookKind,
     API: API,
     esc: esc,
     toast: toast,

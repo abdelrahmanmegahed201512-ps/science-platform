@@ -3135,7 +3135,7 @@
 
   /* مذكرات صف واحد: رفع + تعديل + إخفاء + حذف */
   function screenGradeMaterials(gradeId) {
-    setTop("مذكرات الصف", "شرح · مراجعة · أسئلة · امتحانات", "#/materials");
+    setTop("مذكرات الصف", "شرح · مراجعة · أسئلة · امتحانات · كتاب الأضواء", "#/materials");
     view.innerHTML = loadingHtml();
     Promise.all([API.getGrade(gradeId), API.listMaterials(gradeId)]).then(function (r) {
       var grade = r[0], mats = r[1] || [];
@@ -3185,10 +3185,12 @@
             (m.stamp_status === "failed" && m.stamp_error ? " · " + esc(m.stamp_error) : "") +
             "</span></div>" +
             '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%;justify-content:flex-end">' +
-              (m.branded_path
-                ? '<button class="mini-btn" data-mopen="' + i + '">' + icon("eye", 13) + " افتح الموسومة</button>" +
-                  '<button class="mini" data-mdl="' + i + '" title="نزّل النسخة الموسومة" aria-label="تنزيل النسخة الموسومة">' + icon("download", 15) + "</button>"
-                : '<button class="mini-btn" data-mstamp="' + i + '">' + icon("stamp", 13) + " اعمل نسخة موسومة</button>") +
+              (m.kind === "book"
+                ? '<button class="mini-btn" data-mbopen="' + i + '">' + icon("eye", 13) + " افتح الكتاب</button>"
+                : (m.branded_path
+                  ? '<button class="mini-btn" data-mopen="' + i + '">' + icon("eye", 13) + " افتح الموسومة</button>" +
+                    '<button class="mini" data-mdl="' + i + '" title="نزّل النسخة الموسومة" aria-label="تنزيل النسخة الموسومة">' + icon("download", 15) + "</button>"
+                  : '<button class="mini-btn" data-mstamp="' + i + '">' + icon("stamp", 13) + " اعمل نسخة موسومة</button>")) +
               '<button class="mini" data-meye="' + i + '" title="' +
               (m.is_published === false ? "إظهار للطلبة" : "إخفاء عن الطلبة") + '" aria-label="إظهار أو إخفاء">' +
               icon("eye", 15) + "</button>" +
@@ -3279,7 +3281,7 @@
           var title = (files.length === 1 && singleTitle) ? singleTitle : f.name.replace(/\.pdf$/i, "");
           if (usedTitles.indexOf(normTitle(title)) >= 0) { skipCount++; return next(); }
 
-          API.upload(f, "materials").then(function (path) {
+          API.upload(f, kind === "book" ? "books" : "materials", kind === "book" ? E.BUCKET_BOOKS : null).then(function (path) {
             return API.create("grade_materials", {
               grade_id: gradeId, kind: kind, title: title, storage_path: path,
               size_bytes: f.size, is_published: true, position: pos, term: termSel
@@ -3288,6 +3290,8 @@
               usedTitles.push(normTitle(title));
               pos++;
               mats.push(row);
+              /* كتاب الأضواء بيفضل زي ما هو في مخزنه الخاص — من غير نسخة موسومة */
+              if (kind === "book") return "book";
               return stampMaterial(row).catch(function () { return "failed"; });
             }, function (err) {
               return API.deleteStorage(path).catch(function () {}).then(function () { throw err; });
@@ -3343,6 +3347,12 @@
           openStored(m.branded_path, m.title);
         };
       });
+      view.querySelectorAll("[data-mbopen]").forEach(function (el) {
+        el.onclick = function () {
+          var m = mats[+el.getAttribute("data-mbopen")];
+          openStored(m.storage_path, m.title, E.BUCKET_BOOKS);
+        };
+      });
       view.querySelectorAll("[data-mdl]").forEach(function (el) {
         el.onclick = function () {
           var m = mats[+el.getAttribute("data-mdl")];
@@ -3368,7 +3378,7 @@
           var m = mats[+el.getAttribute("data-mdel")];
           if (!confirm("تحذف «" + m.title + "»؟ الطلبة مش هيشوفوه تاني.")) return;
           API.remove("grade_materials", m.id).then(function () {
-            return API.deleteStorage(m.storage_path).catch(function () {});
+            return API.deleteStorage(m.storage_path, m.kind === "book" ? E.BUCKET_BOOKS : null).catch(function () {});
           }).then(function () {
             if (m.branded_path) return API.deleteStorage(m.branded_path).catch(function () {});
           }).then(function () { toast("تم الحذف"); screenGradeMaterials(gradeId); })
@@ -3381,20 +3391,20 @@
   }
 
   /* فتح أو تنزيل ملف من التخزين (الروابط موقّعة، فبنطلبها وقت الضغط) */
-  function openStored(path, title) {
+  function openStored(path, title, bucket) {
     if (!path) { toast("مفيش ملف"); return; }
     toast("بنجهّز الملف…");
-    API.fileUrl(path).then(function (url) {
+    API.fileUrl(path, bucket).then(function (url) {
       if (!url) throw new Error("الملف مش متاح");
       var w = window.open(url, "_blank");
       if (!w) throw new Error("المتصفح منع فتح التاب — جرّب تنزيله");
     }).catch(function (e) { toast("مشكلة: " + errMsg(e)); });
   }
 
-  function downloadStored(path, title) {
+  function downloadStored(path, title, bucket) {
     if (!path) { toast("مفيش ملف"); return; }
     toast("بنجهّز التنزيل…");
-    API.fileUrl(path).then(function (url) {
+    API.fileUrl(path, bucket).then(function (url) {
       if (!url) throw new Error("الملف مش متاح");
       return fetch(url, { cache: "force-cache" }).then(function (r) {
         if (!r.ok) throw new Error("تعذّر تحميل الملف (" + r.status + ")");
