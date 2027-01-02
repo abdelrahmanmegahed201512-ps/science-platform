@@ -237,6 +237,25 @@
   function storagePath(path) {
     return String(path).split("/").map(encodeURIComponent).join("/");
   }
+
+  /* اسم الملف في التخزين: بنحافظ على الاسم الأصلي (عربي عادي) بس بنشيل أي حاجة
+     تكسر المسار أو الـURL. لو الاسم فاضي بعد التنظيف بنسميه file.<ext>. */
+  function safeFileName(raw) {
+    var s = String(raw == null ? "" : raw).trim();
+    var m = s.match(/\.[A-Za-z0-9]{1,5}$/);
+    var ext = m ? m[0].toLowerCase() : "";
+    var base = m ? s.slice(0, s.length - m[0].length) : s;
+    base = base
+      .replace(/[\\/:*?"<>|#%]/g, " ")          /* رموز تكسر المسار أو الرابط */
+      .replace(/[\u0000-\u001f\u007f]/g, "")     /* حروف تحكم */
+      .replace(/\s+/g, " ")
+      .replace(/^[.\s]+/, "")
+      .replace(/[.\s]+$/, "")
+      .slice(0, 120)
+      .replace(/[.\s]+$/, "");
+    if (!base) base = "file";
+    return base + ext;
+  }
   function publicUrl(path) {
     if (!path) return "";
     var p = String(path);
@@ -245,32 +264,41 @@
     if (p.indexOf("assets/") === 0) return p;
     return BASE + "/storage/v1/object/public/" + BUCKET_PUBLIC + "/" + storagePath(p);
   }
+  /* الرفع: اسم الملف الأصلي (منظّف) مش id عشوائي، ولو الاسم موجود بنضيف (2) و(3)
+     بدل ما نكتب فوق ملف قديم. بيرجّع المسار الحقيقي اللي اتخزن، وده اللي بيتكتب
+     في storage_path في أي جدول. */
   function uploadFile(file, folder, bucket) {
     var bk = bucket || BUCKET;
     return ensureToken().then(function (token) {
-      var raw = file.name || "";
-      var m = raw.match(/\.[A-Za-z0-9]{1,5}$/);
-      var ext = m ? m[0].toLowerCase() : "";
-      var path = folder + "/" + uid() + ext;
-      return fetch(BASE + "/storage/v1/object/" + bk + "/" + storagePath(path), {
-        method: "POST",
-        headers: {
-          apikey: ANON,
-          Authorization: "Bearer " + token,
-          "x-upsert": "true",
-          "Content-Type": file.type || "application/octet-stream"
-        },
-        body: file
-      }).then(function (res) {
-        if (!res.ok) {
+      var name = safeFileName(file.name);
+      var m = name.match(/\.[A-Za-z0-9]{1,5}$/);
+      var ext = m ? m[0] : "";
+      var base = m ? name.slice(0, name.length - m[0].length) : name;
+      var tries = 0;
+      function attempt(path) {
+        return fetch(BASE + "/storage/v1/object/" + bk + "/" + storagePath(path), {
+          method: "POST",
+          headers: {
+            apikey: ANON,
+            Authorization: "Bearer " + token,
+            "x-upsert": "false",
+            "Content-Type": file.type || "application/octet-stream"
+          },
+          body: file
+        }).then(function (res) {
+          if (res.ok) return path;
           return res.text().then(function (t) {
             var msg = t;
-            try { msg = JSON.parse(t).message || t; } catch (e) {}
+            try { var j = JSON.parse(t); msg = j.message || j.error || t; } catch (e) {}
+            if (/exist|duplicate|already/i.test(String(msg)) && tries < 50) {
+              tries = tries + 1;
+              return attempt(folder + "/" + base + " (" + (tries + 1) + ")" + ext);
+            }
             throw new Error("فشل رفع الملف: " + msg);
           });
-        }
-        return path;
-      });
+        });
+      }
+      return attempt(folder + "/" + name);
     });
   }
   function deleteStorage(path, bucket) {
