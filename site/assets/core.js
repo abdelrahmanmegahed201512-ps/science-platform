@@ -238,24 +238,35 @@
     return String(path).split("/").map(encodeURIComponent).join("/");
   }
 
-  /* اسم الملف في التخزين: بنحافظ على الاسم الأصلي (عربي عادي) بس بنشيل أي حاجة
-     تكسر المسار أو الـURL. لو الاسم فاضي بعد التنظيف بنسميه file.<ext>. */
+  /* اسم الملف في التخزين: Supabase Storage بيرفض أي مفتاح فيه حروف غير ASCII
+     (بيرجع InvalidKey)، فبنحوّل الاسم لمفتاح لاتيني آمن + بصمة قصيرة من الاسم
+     الأصلي عشان مايتعارضش. الاسم العربي بيفضل زي ما هو في عمود title. */
+  function shortHash(str) {
+    var h = 5381;
+    var s = String(str == null ? "" : str);
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    }
+    return ("0000000" + (h >>> 0).toString(16)).slice(-8);
+  }
   function safeFileName(raw) {
     var s = String(raw == null ? "" : raw).trim();
     var m = s.match(/\.[A-Za-z0-9]{1,5}$/);
     var ext = m ? m[0].toLowerCase() : "";
     var base = m ? s.slice(0, s.length - m[0].length) : s;
-    base = base
-      .replace(/[\\/:*?"<>|#%]/g, " ")          /* رموز تكسر المسار أو الرابط */
-      .replace(/[\u0000-\u001f\u007f]/g, "")     /* حروف تحكم */
+    var ascii = base
+      .replace(/[^\x20-\x7E]/g, " ")                 /* أي حرف غير لاتيني (عربي وغيره) */
+      .replace(/[\\\/:*?"<>|#%&{}@+=$'`~^\[\]]/g, " ")  /* رموز تكسر المسار أو الرابط */
       .replace(/\s+/g, " ")
+      .trim()
       .replace(/^[.\s]+/, "")
       .replace(/[.\s]+$/, "")
-      .slice(0, 120)
+      .slice(0, 60)
       .replace(/[.\s]+$/, "");
-    if (!base) base = "file";
-    return base + ext;
+    if (!ascii) ascii = "file";
+    return ascii + "-" + shortHash(base) + ext;
   }
+
   function publicUrl(path) {
     if (!path) return "";
     var p = String(path);
