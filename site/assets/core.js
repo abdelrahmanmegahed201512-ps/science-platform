@@ -96,6 +96,8 @@
     quiz: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8.5h6M9 12.5h6M9 16.5h3"/>',
     play: '<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>',
     upload: '<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    download: '<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    stamp: '<path d="M9.5 3.5h5l-.8 5.5h-3.4z"/><path d="M7.5 9h9l1.5 6.5h-12z"/><path d="M5 19.5h14"/>',
     image: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4.5 18l5-5 4 4 3-3 3 3"/>',
     video: '<rect x="3" y="6" width="12" height="12" rx="2.5"/><path d="M15 10.5l6-3.5v10l-6-3.5z"/>',
     pen: '<path d="M4 20h4L20 8a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M14.5 5.5l4 4"/>',
@@ -437,7 +439,7 @@
     try { raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null"); } catch (e) { raw = null; }
     if (!raw || !raw.stages) { raw = demoSeed(); }
     demo.db = raw;
-    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages", "ai_usage", "notifications", "materials"].forEach(function (t) {
+    ["stages", "grades", "units", "lessons", "files", "quizzes", "questions", "students", "views", "attempts", "requests", "messages", "ai_usage", "notifications", "materials", "bank", "audit", "assistants"].forEach(function (t) {
       if (!Array.isArray(demo.db[t])) demo.db[t] = [];
     });
     if (!demo.db.settings) demo.db.settings = demoSeed().settings;
@@ -455,6 +457,9 @@
       var raw = JSON.parse(localStorage.getItem(DEMO_KEY) || "null");
       if (raw && raw.stages) demo.db = raw;
     } catch (e) {}
+    /* أي نداء في وضع المعاينة بيضمن إن قاعدة البيانات التجريبية محمّلة —
+       قبل كده كانت الصفحات اللي بتفتح على طول (زي التقارير) تلاقيها فاضية */
+    if (!demo.db) demoLoad();
     return demo.db;
   }
   function demoReset() {
@@ -492,7 +497,7 @@
       demo.db.units = demo.db.units.filter(function (u) { return uids.indexOf(u.id) < 0; });
       demo.db.lessons = demo.db.lessons.filter(function (l) { return lids.indexOf(l.id) < 0; });
       demo.db.files = demo.db.files.filter(function (f) { return lids.indexOf(f.lesson_id) < 0; });
-      var qids = demo.db.quizzes.filter(function (q) { return lids.indexOf(q.lesson_id) > -1; }).map(function (q) { return q.id; });
+      var qids = demo.db.quizzes.filter(function (q) { return lids.indexOf(q.lesson_id) > -1 || uids.indexOf(q.unit_id) > -1; }).map(function (q) { return q.id; });
       demo.db.quizzes = demo.db.quizzes.filter(function (q) { return qids.indexOf(q.id) < 0; });
       demo.db.questions = demo.db.questions.filter(function (q) { return qids.indexOf(q.quiz_id) < 0; });
     } else if (table === "grades") {
@@ -501,7 +506,7 @@
       demo.db.units = demo.db.units.filter(function (u) { return u2.indexOf(u.id) < 0; });
       demo.db.lessons = demo.db.lessons.filter(function (l) { return l2.indexOf(l.id) < 0; });
       demo.db.files = demo.db.files.filter(function (f) { return l2.indexOf(f.lesson_id) < 0; });
-      var q2 = demo.db.quizzes.filter(function (q) { return l2.indexOf(q.lesson_id) > -1; }).map(function (q) { return q.id; });
+      var q2 = demo.db.quizzes.filter(function (q) { return l2.indexOf(q.lesson_id) > -1 || u2.indexOf(q.unit_id) > -1; }).map(function (q) { return q.id; });
       demo.db.quizzes = demo.db.quizzes.filter(function (q) { return q2.indexOf(q.id) < 0; });
       demo.db.questions = demo.db.questions.filter(function (q) { return q2.indexOf(q.quiz_id) < 0; });
       if (Array.isArray(demo.db.materials)) demo.db.materials = demo.db.materials.filter(function (m) { return m.grade_id !== id; });
@@ -509,7 +514,7 @@
       var l3 = demo.db.lessons.filter(function (l) { return l.unit_id === id; }).map(function (l) { return l.id; });
       demo.db.lessons = demo.db.lessons.filter(function (l) { return l3.indexOf(l.id) < 0; });
       demo.db.files = demo.db.files.filter(function (f) { return l3.indexOf(f.lesson_id) < 0; });
-      var q3 = demo.db.quizzes.filter(function (q) { return l3.indexOf(q.lesson_id) > -1; }).map(function (q) { return q.id; });
+      var q3 = demo.db.quizzes.filter(function (q) { return l3.indexOf(q.lesson_id) > -1 || q.unit_id === id; }).map(function (q) { return q.id; });
       demo.db.quizzes = demo.db.quizzes.filter(function (q) { return q3.indexOf(q.id) < 0; });
       demo.db.questions = demo.db.questions.filter(function (q) { return q3.indexOf(q.quiz_id) < 0; });
     } else if (table === "lessons") {
@@ -614,6 +619,16 @@
     if (act === "exam") {
       return new Promise(function (res) {
         setTimeout(function () { res({ ok: true, exam: DEMO_AI.exam, model: DEMO_AI.model }); }, 900);
+      });
+    }
+    if (act === "ocr") {
+      var pgs = (payload && payload.pages) || [];
+      return new Promise(function (res) {
+        setTimeout(function () {
+          res({ ok: true, pages: pgs.map(function (p) {
+            return { n: p.n, text: "نص مستخرج من صفحة " + p.n + ": التمثيل الضوئي بيحتاج ضوء وماء وثاني أكسيد كربون." };
+          }) });
+        }, 400);
       });
     }
     if (act === "memo") {
@@ -1046,6 +1061,251 @@
     return MATERIAL_KINDS[0];
   }
 
+  /* ---------------- تصحيح الأسئلة المقالية ----------------
+     نفس قاعدة الدالة اللي في قاعدة البيانات (q_auto_points): نسبة الكلمات
+     المفتاحية اللي ظهرت في إجابة الطالب. الدرجة دي تقدير مبدئي مش نهائي،
+     والمدرس هو اللي بيعتمد الدرجة من لوحة التحكم. */
+  var Q_AR = "أإآٱىةؤئًٌٍَُِّْـ";
+  var Q_AR2 = "اااايهوي";
+  function qNorm(t) {
+    var s = String(t == null ? "" : t).toLowerCase();
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      var j = Q_AR.indexOf(c);
+      if (j < 0) out += c;
+      else if (j < Q_AR2.length) out += Q_AR2.charAt(j);
+    }
+    return out.replace(/[^0-9a-z\u0621-\u064A]+/g, " ").replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ");
+  }
+  function qTerms(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (x) {
+      var t = qNorm(x);
+      if (t.length >= 2 && out.indexOf(t) < 0) out.push(t);
+    });
+    return out;
+  }
+  function qHits(text, terms) {
+    var n = qNorm(text);
+    if (!n) return 0;
+    return qTerms(terms).filter(function (t) { return n.indexOf(t) > -1; }).length;
+  }
+  function qAutoPoints(text, terms) {
+    var list = qTerms(terms);
+    if (!list.length) return 0;
+    var r = qHits(text, terms) / list.length;
+    return r >= 0.6 ? 1 : (r >= 0.3 ? 0.5 : 0);
+  }
+
+  /* ---------------- حفظ امتحانات مولّدة ----------------
+     الامتحان الواحد بياخد نوعه: اختياري / صح وغلط / مقالي / رسم. المقالي
+     بيتحفظ بإجابته النموذجية وكلماته المفتاحية، والرسم بمتطلباته ومسار صورته. */
+  function examRows(exams) {
+    return (exams || []).map(function (ex) {
+      var rows = (ex.questions || []).map(function (q, i) {
+        var kind = q.kind || q.type || "mcq";
+        var base = { question_text: String(q.text || "").trim(), position: i + 1 };
+
+        if (kind === "essay") {
+          var kws = (Array.isArray(q.keywords) ? q.keywords : []).filter(function (k) { return String(k || "").trim(); });
+          return Object.assign(base, {
+            kind: "essay", options: [], correct_index: 0,
+            model_answer: String(q.answer || q.model_answer || "").trim(),
+            keywords: kws
+          });
+        }
+        if (kind === "diagram") {
+          var reqs = (Array.isArray(q.requirements) ? q.requirements : []).map(function (r) {
+            return {
+              prompt: String((r && r.prompt) || "").trim(),
+              answer: String((r && r.answer) || "").trim(),
+              keywords: (r && Array.isArray(r.keywords) ? r.keywords : []).filter(function (k) { return String(k || "").trim(); })
+            };
+          }).filter(function (r) { return r.prompt && r.answer; });
+          return Object.assign(base, {
+            kind: "diagram", options: [], correct_index: 0,
+            model_answer: String(q.answer || "").trim(),
+            requirements: reqs,
+            figure_path: q.figure_path || null,
+            figure_caption: String(q.figure_caption || q.caption || "").trim() || null
+          });
+        }
+
+        var opts = Array.isArray(q.options) ? q.options.slice() : [];
+        var ci = 0;
+        if (kind === "tf") {
+          opts = ["صح", "غلط"];
+          ci = (q.answer === true || q.answer === 1 || q.answer === "صح") ? 0 : 1;
+          kind = "tf";
+        } else {
+          var at = opts.indexOf(q.answer);
+          ci = at < 0 ? 0 : at;
+          kind = "mcq";
+        }
+        return Object.assign(base, { kind: kind, options: opts, correct_index: ci });
+      }).filter(function (r) {
+        if (!r.question_text) return false;
+        if (r.kind === "essay") return !!r.model_answer && r.keywords.length > 0;
+        if (r.kind === "diagram") return r.requirements.length >= 2;
+        return r.options.length >= 2;
+      });
+      return { title: String(ex.title || "").trim(), questions: rows };
+    }).filter(function (ex) { return ex.questions.length; });
+  }
+
+  /* مالك الدرس/الوحدة: بنحدده بالرقم لو معانا، وبالعنوان بس لو فريد.
+     قبل كده كان بيرجع أول صف بنفس الاسم — ودرس متكرر الاسم في صفين كان
+     ممكن ياخد الامتحان على الدرس الغلط من غير ما حد يحس. */
+  function ownerIdByTitle(kind, title) {
+    var table = kind === "unit" ? "units" : "lessons";
+    var t = String(title || "").trim();
+    if (!t) return Promise.reject(new Error("مفيش عنوان لل" + (kind === "unit" ? "وحدة" : "درس")));
+    return select(table, { select: "id,title", title: "eq." + t }).then(function (rows) {
+      rows = rows || [];
+      if (!rows.length) {
+        throw new Error((kind === "unit" ? "الوحدة" : "الدرس") + " «" + t + "» مش موجود في المنصة");
+      }
+      if (rows.length > 1) {
+        throw new Error("فيه أكتر من " + (kind === "unit" ? "وحدة" : "درس") + " بنفس الاسم («" + t +
+          "») — افتحه من اللوحة وولّد من جواه عشان يتحدد بالظبط، مش بالاسم.");
+      }
+      return rows[0].id;
+    });
+  }
+
+  function saveExamSet(owner, exams) {
+    var list = examRows(exams);
+    if (!list.length) return Promise.reject(new Error("مفيش أسئلة تتحفظ"));
+
+    /* بنك الأسئلة: كل سؤال بيتحفظ تلقائي — الحفظ نفسه مش بيتوقف لو
+       جدول البنك لسه مش موجود أو النت فصل */
+    (function () {
+      try {
+        var flat = [];
+        list.forEach(function (ex) { (ex.questions || []).forEach(function (q) { flat.push(q); }); });
+        API.bankSave(flat, {
+          grade_id: owner.gradeId || null,
+          lesson_id: owner.kind === "lesson" ? owner.id : null,
+          source: "exam", source_title: owner.title
+        });
+      } catch (e) {}
+    })();
+    var fallback = (owner.kind === "unit" ? "امتحان الوحدة " : "امتحان ") + owner.title;
+
+    function uniqueErr(e) {
+      var code = e && e.data && e.data.code;
+      var msg = String((e && e.message) || "");
+      return code === "23505" || /duplicate key|unique constraint|quizzes_lesson_id_key/i.test(msg);
+    }
+
+    if (LIVE && !DEMO_ONLY) {
+      var ownerCol = owner.kind === "unit" ? "unit_id" : "lesson_id";
+      var foundId = owner.id ? Promise.resolve(owner.id) : ownerIdByTitle(owner.kind, owner.title);
+      return foundId.then(function (oid) {
+        /* الحفظ بقى مرة واحدة في الدالة save_exam_set: يا كل الامتحانات
+           بتتحفظ يا مفيش حاجة — قبل كده لو النت فصل في النص كانت بتفضل
+           امتحانات ناقصة. لو الدالة لسه مش متعملة بنرجع للطريقة القديمة. */
+        return rpc("save_exam_set", {
+          p_kind: owner.kind, p_owner_id: oid, p_exams: list
+        }).then(function (res) {
+          return (res && res.saved) || res || [];
+        }).catch(function (e) {
+          var msg = String((e && e.message) || "") + " " + String((e && e.data && e.data.message) || "");
+          if (/could not find the function|PGRST202|does not exist|find the function/i.test(msg)) {
+            return legacySave(oid, ownerCol, owner);
+          }
+          if (uniqueErr(e)) {
+            throw new Error("المنصة لسه مسموح لها بامتحان واحد لكل درس. شغّل ملف supabase/upgrade-multi-exams.sql في Supabase الأول، وبعدها ولّد تاني.");
+          }
+          if (/PGRST204|schema cache|column .* does not exist/i.test(msg)) {
+            throw new Error("قاعدة البيانات لسه مش متعرّفة على امتحانات الوحدة وأنواع الأسئلة الجديدة. شغّل ملف supabase/upgrade-unit-essay-diagram.sql في Supabase، وبعدها جرّب تاني.");
+          }
+          throw e;
+        });
+      });
+    }
+
+    function legacySave(oid, ownerCol, owner) {
+      return select("quizzes", { select: "title", [ownerCol]: "eq." + oid }).then(function (old) {
+        var used = {};
+        (old || []).forEach(function (z) { used[String(z.title || "").trim()] = true; });
+        function uniq(t) {
+          var v = String(t || "").trim() || fallback;
+          if (!used[v]) { used[v] = true; return v; }
+          var n = 2;
+          while (used[v + " (" + n + ")"]) n++;
+          var u = v + " (" + n + ")";
+          used[u] = true;
+          return u;
+        }
+        var saved = [];
+        var chain = Promise.resolve();
+        list.forEach(function (ex) {
+          var title = uniq(ex.title || fallback);
+          chain = chain.then(function () {
+            var quizRow = { title: title, is_published: true };
+            quizRow[ownerCol] = oid;
+            return insert("quizzes", quizRow).then(function (quiz) {
+              var qc = Promise.resolve();
+              ex.questions.forEach(function (q) {
+                qc = qc.then(function () {
+                  return insert("questions", Object.assign({ quiz_id: quiz.id }, q));
+                });
+              });
+              return qc.then(function () {
+                saved.push({ id: quiz.id, title: title, count: ex.questions.length });
+              });
+            });
+          });
+        });
+        return chain.then(function () { return saved; }).catch(function (e) {
+          var msg = String((e && e.message) || "") + " " + String((e && e.data && e.data.message) || "");
+          if (uniqueErr(e)) {
+            throw new Error("المنصة لسه مسموح لها بامتحان واحد لكل درس" +
+              (saved.length ? " (اتحفظ " + saved.length + " امتحان قبل ما يقف)" : "") +
+              ". شغّل ملف supabase/upgrade-multi-exams.sql في Supabase الأول، وبعدها ولّد تاني.");
+          }
+          if (/PGRST204|schema cache|does not exist/i.test(msg)) {
+            throw new Error("قاعدة البيانات لسه مش متعرّفة على امتحانات الوحدة وأنواع الأسئلة الجديدة" +
+              (saved.length ? " (اتحفظ " + saved.length + " امتحان قبل ما يقف)" : "") +
+              ". شغّل ملف supabase/upgrade-unit-essay-diagram.sql في Supabase، وبعدها جرّب تاني.");
+          }
+          throw e;
+        });
+      });
+    }
+
+    /* المعاينة */
+    demoLoadQuiet();
+    var ownerRow = owner.id
+      ? (owner.kind === "unit"
+        ? demo.db.units.filter(function (x) { return x.id === owner.id; })[0]
+        : demo.db.lessons.filter(function (x) { return x.id === owner.id; })[0])
+      : (owner.kind === "unit"
+        ? demo.db.units.filter(function (x) { return x.title === owner.title; })[0]
+        : demo.db.lessons.filter(function (x) { return x.title === owner.title; })[0]);
+    if (!ownerRow) return Promise.reject(new Error(owner.kind === "unit" ? "الوحدة مش موجودة" : "الدرس مش موجود"));
+    var out = [];
+    list.forEach(function (ex) {
+      var qz = {
+        id: nid(), title: ex.title || fallback,
+        is_published: true, created_at: new Date().toISOString()
+      };
+      if (owner.kind === "unit") qz.unit_id = ownerRow.id;
+      else qz.lesson_id = ownerRow.id;
+      demo.db.quizzes.push(qz);
+      ex.questions.forEach(function (q) {
+        demo.db.questions.push(Object.assign({
+          id: nid(), quiz_id: qz.id, created_at: new Date().toISOString()
+        }, q));
+      });
+      out.push({ id: qz.id, title: qz.title, count: ex.questions.length });
+    });
+    demoSave();
+    return Promise.resolve(out);
+  }
+
   /* ---------------- واجهة البيانات الموحّدة ---------------- */
   var API = {
     live: LIVE && !DEMO_ONLY,
@@ -1158,8 +1418,47 @@
         return String(b.created_at || "").localeCompare(String(a.created_at || ""));
       }));
     },
+    /* الدرس بقى ممكن يكون عليه أكتر من امتحان: القايمة مرتبة زي ما اتولدت */
+    listQuizzes: function (lessonId) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("quizzes", { lesson_id: "eq." + lessonId, order: "created_at.asc" }).then(function (r) { return r || []; });
+      }
+      return Promise.resolve(demo.db.quizzes
+        .filter(function (q) { return q.lesson_id === lessonId; })
+        .sort(function (a, b) { return String(a.created_at || "").localeCompare(String(b.created_at || "")); }));
+    },
+    /* امتحانات الوحدة: نفس شكل امتحانات الدرس، بس مربوطة بالوحدة */
+    listUnitQuizzes: function (unitId) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("quizzes", { unit_id: "eq." + unitId, order: "created_at.asc" }).then(function (r) { return r || []; });
+      }
+      return Promise.resolve(demo.db.quizzes
+        .filter(function (q) { return q.unit_id === unitId; })
+        .sort(function (a, b) { return String(a.created_at || "").localeCompare(String(b.created_at || "")); }));
+    },
+    /* الوحدة + صفها + المرحلة، لشاشة امتحان الوحدة */
+    getUnitFull: function (id) {
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/units?select=" + encodeURIComponent("*,grade:grades(*,stage:stages(*))") + "&id=eq." + encodeURIComponent(id))
+          .then(function (rows) {
+            var row = rows && rows[0];
+            if (!row) return null;
+            var grade = row.grade || null;
+            return { unit: row, grade: grade, stage: grade && grade.stage ? grade.stage : null };
+          });
+      }
+      var unit = demo.db.units.filter(function (x) { return x.id === id; })[0];
+      if (!unit) return Promise.resolve(null);
+      var grade = demo.db.grades.filter(function (x) { return x.id === unit.grade_id; })[0] || null;
+      var stage = grade ? demo.db.stages.filter(function (x) { return x.id === grade.stage_id; })[0] || null : null;
+      return Promise.resolve({ unit: unit, grade: grade, stage: stage });
+    },
+    getQuizById: function (quizId) {
+      if (LIVE && !DEMO_ONLY) return select("quizzes", { id: "eq." + quizId, limit: "1" }).then(function (r) { return r[0] || null; });
+      return Promise.resolve(demo.db.quizzes.filter(function (q) { return q.id === quizId; })[0] || null);
+    },
     getQuiz: function (lessonId) {
-      if (LIVE && !DEMO_ONLY) return select("quizzes", { lesson_id: "eq." + lessonId }).then(function (r) { return r[0] || null; });
+      if (LIVE && !DEMO_ONLY) return select("quizzes", { lesson_id: "eq." + lessonId, order: "created_at.asc", limit: "1" }).then(function (r) { return r[0] || null; });
       return Promise.resolve(demo.db.quizzes.filter(function (q) { return q.lesson_id === lessonId; })[0] || null);
     },
     getQuestions: function (quizId) {
@@ -1169,29 +1468,137 @@
     publicQuestions: function (quizId) {
       if (LIVE && !DEMO_ONLY) return rpc("get_quiz_questions", { p_quiz_id: quizId });
       return Promise.resolve(demo.db.questions.filter(function (q) { return q.quiz_id === quizId; }).sort(sortPos).map(function (q) {
-        return { id: q.id, question_text: q.question_text, options: q.options, position: q.position };
+        var kind = q.kind || "mcq";
+        return {
+          id: q.id, question_text: q.question_text, options: q.options || [], position: q.position,
+          kind: kind,
+          figure_path: kind === "diagram" ? (q.figure_path || null) : null,
+          figure_caption: kind === "diagram" ? (q.figure_caption || null) : null,
+          /* زي الدالة في قاعدة البيانات: نص المطلوب بس، من غير إجابات */
+          requirements: kind === "diagram"
+            ? (Array.isArray(q.requirements) ? q.requirements : []).map(function (r) { return { prompt: (r && r.prompt) || "" }; })
+            : null
+        };
       }));
     },
     submitQuiz: function (quizId, answers) {
       if (LIVE && !DEMO_ONLY) return rpc("submit_quiz", { p_quiz_id: quizId, p_answers: answers });
-      var qs2 = demo.db.questions.filter(function (q) { return q.quiz_id === quizId; });
-      var correct = 0;
-      var details = qs2.map(function (q) {
-        var given = answers[q.id];
-        var ok = given !== undefined && Number(given) === Number(q.correct_index);
-        if (ok) correct++;
-        return { question_id: q.id, correct_index: q.correct_index, is_correct: ok, given: given };
+      /* نفس تصحيح الدالة في قاعدة البيانات: الاختياري و صح/غلط رقم،
+         والمقالي والرسم كلمات مفتاحية (تقدير مبدئي) + إجابة نموذجية. */
+      var qs2 = demo.db.questions.filter(function (q) { return q.quiz_id === quizId; }).sort(sortPos);
+      var correct = 0, points = 0, review = false, details = [];
+      qs2.forEach(function (q) {
+        var kind = q.kind || "mcq";
+        var given = answers ? answers[q.id] : undefined;
+        if (kind === "mcq" || kind === "tf") {
+          var ok = given !== undefined && Number(given) === Number(q.correct_index);
+          if (ok) { correct++; points += 1; }
+          details.push({
+            question_id: q.id, kind: kind, text: q.question_text, correct_index: q.correct_index, is_correct: ok,
+            given: given, points: ok ? 1 : 0, auto_points: ok ? 1 : 0
+          });
+          return;
+        }
+        if (kind === "essay") {
+          var t = given == null ? "" : String(given);
+          var p = qAutoPoints(t, q.keywords);
+          points += p; review = true;
+          details.push({
+            question_id: q.id, kind: "essay", text: q.question_text, is_correct: null, given: t,
+            points: p, auto_points: p, model_answer: q.model_answer || "",
+            hits: qHits(t, q.keywords), terms: qTerms(q.keywords).length
+          });
+          return;
+        }
+        var arr = Array.isArray(given) ? given : [];
+        var parts = [], sum = 0, n = 0;
+        (Array.isArray(q.requirements) ? q.requirements : []).forEach(function (r, i) {
+          var a = arr[i] == null ? "" : String(arr[i]);
+          var pp = qAutoPoints(a, r && r.keywords);
+          sum += pp; n++;
+          parts.push({ i: i, prompt: (r && r.prompt) || "", given: a, points: pp, auto_points: pp, answer: (r && r.answer) || "" });
+        });
+        var tot = n ? Math.round(sum / n * 100) / 100 : 0;
+        points += tot; review = true;
+        details.push({
+          question_id: q.id, kind: "diagram", text: q.question_text, is_correct: null, given: arr,
+          points: tot, auto_points: tot, model_answer: q.model_answer || "",
+          figure_path: q.figure_path || null, figure_caption: q.figure_caption || null, parts: parts
+        });
       });
       if (demo.session && demo.session.kind === "student") {
         var quiz = demo.db.quizzes.filter(function (q) { return q.id === quizId; })[0];
         demo.db.attempts.push({
           id: nid(), student_id: demo.session.student_id, quiz_id: quizId,
-          lesson_id: quiz ? quiz.lesson_id : null, correct: correct, total: qs2.length,
-          created_at: new Date().toISOString()
+          lesson_id: quiz ? (quiz.lesson_id || null) : null,
+          unit_id: quiz ? (quiz.unit_id || null) : null,
+          correct: correct, total: qs2.length, answers: answers,
+          points: points, points_total: qs2.length,
+          grade: { details: details, title: quiz ? quiz.title : "" },
+          needs_review: review, created_at: new Date().toISOString()
         });
         demoSave();
       }
-      return Promise.resolve({ total: qs2.length, correct: correct, details: details });
+      return Promise.resolve({
+        total: qs2.length, correct: correct, points: points, points_total: qs2.length,
+        needs_review: review, details: details
+      });
+    },
+
+    /* --- تصحيح المدرس للمقالي والرسومات --- */
+    teacherReviewAttempt: function (attemptId, marks) {
+      if (LIVE && !DEMO_ONLY) return rpc("teacher_review_attempt", { p_attempt_id: attemptId, p_marks: marks || {} });
+      var a = demo.db.attempts.filter(function (x) { return x.id === attemptId; })[0];
+      if (!a) return Promise.reject(new Error("المحاولة مش موجودة"));
+      var rev = Object.assign({}, a.review || {}, marks || {});
+      var pts = 0, pending = false;
+      ((a.grade && a.grade.details) || []).forEach(function (d) {
+        if (d.kind === "essay") {
+          var m = rev[d.question_id];
+          if (m === undefined || m === null || m === "") { pending = true; m = Number(d.auto_points) || 0; }
+          pts += Math.max(0, Math.min(1, Number(m) || 0));
+        } else if (d.kind === "diagram") {
+          /* كل مطلوب بيتحسب لوحده، ودرجة السؤال متوسط المتطلبات */
+          var parts = Array.isArray(d.parts) ? d.parts : [];
+          var sum = 0;
+          parts.forEach(function (pt, i) {
+            var k = d.question_id + "#" + i;
+            var mm = rev[k];
+            if (mm === undefined || mm === null || mm === "") mm = rev[d.question_id];
+            if (mm === undefined || mm === null || mm === "") { pending = true; mm = Number(pt.auto_points) || 0; }
+            sum += Math.max(0, Math.min(1, Number(mm) || 0));
+          });
+          pts += parts.length ? Math.round(sum / parts.length * 100) / 100 : (Number(d.auto_points) || 0);
+        } else {
+          pts += Number(d.auto_points) || 0;
+        }
+      });
+      a.review = rev;
+      a.review_points = pts;
+      a.needs_review = pending;
+      a.reviewed_at = pending ? null : new Date().toISOString();
+      demoSave();
+      return Promise.resolve({ ok: true, points: pts, total: a.points_total || a.total, needs_review: pending });
+    },
+
+    /* محاولات للمراجعة (للمدرس): اللي مستنية تصحيح الأول */
+    listReviewAttempts: function (opts) {
+      var o = opts || {};
+      var lim = o.limit || 60;
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "created_at.desc", limit: String(lim) };
+        if (o.onlyPending) p.needs_review = "eq.true";
+        if (o.studentId) p.student_id = "eq." + o.studentId;
+        return select("quiz_attempts", p);
+      }
+      demoLoadQuiet();
+      return Promise.resolve((demo.db.attempts || []).filter(function (a) {
+        if (o.onlyPending && !a.needs_review) return false;
+        if (o.studentId && a.student_id !== o.studentId) return false;
+        return true;
+      }).sort(function (a, b) {
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      }).slice(0, lim));
     },
 
     /* --- الحسابات --- */
@@ -1337,10 +1744,11 @@
       return Promise.resolve(demo.db.views.filter(function (v) { return !studentId || v.student_id === studentId; })
         .sort(function (a, b) { return String(b.viewed_at).localeCompare(String(a.viewed_at)); }));
     },
-    listAttempts: function (studentId) {
+    listAttempts: function (studentId, limit) {
       if (LIVE && !DEMO_ONLY) {
         var p = { order: "created_at.desc" };
         if (studentId) p.student_id = "eq." + studentId;
+        if (limit) p.limit = String(limit);
         return select("quiz_attempts", p);
       }
       return Promise.resolve(demo.db.attempts.filter(function (a) { return !studentId || a.student_id === studentId; })
@@ -1439,6 +1847,8 @@
     aiMemo: function (opts) { return callAI(Object.assign({ action: "memo" }, opts || {})); },
     aiStatus: function () { return callAI({ action: "status" }); },
     aiTest: function () { return callAI({ action: "test" }); },
+    /* استخراج نص من صور صفحات (مذكرات مسكانر) */
+    aiOcr: function (opts) { return callAI(Object.assign({ action: "ocr" }, opts || {})); },
     aiUsage: function () {
       if (LIVE && !DEMO_ONLY) return rpc("ai_usage_summary").catch(function () { return null; });
       return Promise.resolve(DEMO_USAGE);
@@ -1637,30 +2047,42 @@
     /* مسح نص درس اتخزن غلط — بيحصل بعد الاعتماد بس، والدالة اللي بتناديها
        (book.js) هي اللي بتتأكد إن النص فعلًا صفحة حقوق/محتويات مش نص الدرس.
        book_apply مش بتمسح نص موجود، فده الطريق الوحيد إن النص الغلط يتشال. */
-    bookClearBody: function (lessonTitle, stillWrong) {
+    /* حفظ مذكرة شرح أو امتحان على درس.
+       owner = { id } أو { title } — لو مفيش رقم بنحدد بالعنوان بس لو فريد. */
+    bookClearBody: function (owner, stillWrong) {
+      var title = typeof owner === "string" ? owner : "";
+      var id = owner && owner.id ? owner.id : "";
       if (LIVE && !DEMO_ONLY) {
-        return select("lessons", { select: "id,body", title: "eq." + lessonTitle, limit: "1" }).then(function (rows) {
-          var l = rows && rows[0];
+        var load = id
+          ? select("lessons", { select: "id,body", id: "eq." + id })
+          : select("lessons", { select: "id,body", title: "eq." + title });
+        return load.then(function (rows) {
+          rows = rows || [];
+          if (rows.length > 1) return 0;   /* مش هنلمس حاجة وإحنا مش متأكدين */
+          var l = rows[0];
           if (!l) return 0;
-          /* بنقرا النص المخزّن الأول ونتأكد إنه لسه النص الغلط. لو اتغيّر
-             أو حد كتب فيه حاجة، منمسحوش. */
           if (stillWrong && !stillWrong(l.body)) return 0;
           return patch("lessons", l.id, { body: "", body_pages: "" }).then(function () { return 1; });
         });
       }
-      var d = demo.db.lessons.filter(function (x) { return x.title === lessonTitle; })[0];
+      var d = id
+        ? demo.db.lessons.filter(function (x) { return x.id === id; })[0]
+        : demo.db.lessons.filter(function (x) { return x.title === title; })[0];
       if (!d) return Promise.resolve(0);
       if (stillWrong && !stillWrong(d.body)) return Promise.resolve(0);
       d.body = ""; d.body_pages = ""; demoSave();
       return Promise.resolve(1);
     },
-    bookSaveGenerated: function (kind, lessonTitle, result, gradeId) {
+    bookSaveGenerated: function (kind, owner, result, gradeId) {
+      var byId = owner && owner.id ? owner.id : "";
+      var byTitle = typeof owner === "string" ? owner : String((owner && owner.title) || "");
       if (LIVE && !DEMO_ONLY) {
-        return select("lessons", { select: "id,unit_id", title: "eq." + lessonTitle, limit: "1" }).then(function (rows) {
-          var l = rows && rows[0];
-          if (!l) throw new Error("الدرس مش موجود في المنصة");
+        var find = byId
+          ? Promise.resolve(byId)
+          : ownerIdByTitle("lesson", byTitle);
+        return find.then(function (lessonId) {
           if (kind === "memo") {
-            return patch("lessons", l.id, { memo: result.memo || "" });
+            return patch("lessons", lessonId, { memo: result.memo || "" });
           }
           var qs = (result.questions || []).map(function (q) {
             return {
@@ -1670,7 +2092,7 @@
             };
           }).filter(function (q) { return q.question_text && q.options.length; });
           if (!qs.length) throw new Error("الامتحان مرجعش أسئلة");
-          return insert("quizzes", { lesson_id: l.id, title: result.title || "امتحان " + lessonTitle, is_published: true })
+          return insert("quizzes", { lesson_id: lessonId, title: result.title || "امتحان " + byTitle, is_published: true })
             .then(function (quiz) {
               var chain = Promise.resolve();
               qs.forEach(function (q, i) {
@@ -1684,11 +2106,13 @@
       }
       /* المعاينة */
       demoLoadQuiet();
-      var lesson = demo.db.lessons.filter(function (l) { return l.title === lessonTitle; })[0];
+      var lesson = byId
+        ? demo.db.lessons.filter(function (l) { return l.id === byId; })[0]
+        : demo.db.lessons.filter(function (l) { return l.title === byTitle; })[0];
       if (!lesson) return Promise.reject(new Error("الدرس مش موجود"));
       if (kind === "memo") lesson.memo = result.memo || "";
       else {
-        var qz = { id: nid(), lesson_id: lesson.id, title: result.title || ("امتحان " + lessonTitle), is_published: true, created_at: new Date().toISOString() };
+        var qz = { id: nid(), lesson_id: lesson.id, title: result.title || ("امتحان " + (lesson.title || "")), is_published: true, created_at: new Date().toISOString() };
         demo.db.quizzes.push(qz);
         (result.questions || []).forEach(function (q, i) {
           demo.db.questions.push({
@@ -1699,6 +2123,266 @@
       }
       demoSave();
       return Promise.resolve({ ok: true });
+    },
+
+
+    /* أكثر من امتحان على الدرس أو الوحدة: كل امتحان صف لوحده في quizzes،
+       وأسئلته في questions. لو قاعدة البيانات لسه على «امتحان واحد لكل درس»
+       (constraint quizzes_lesson_id_key) بنقول للمدرس يشغّل ملف الترقية
+       بدل ما يطلع له خطأ قاعدة بيانات مش مفهوم. */
+    bookSaveExams: function (owner, exams) {
+      var o = (owner && typeof owner === "object") ? owner : { title: owner };
+      return saveExamSet({ kind: "lesson", id: o.id || null, title: o.title }, exams);
+    },
+    /* امتحانات الوحدة: نفس الحفظ، بس مربوطة بالوحدة مش بالدرس */
+    bookSaveUnitExams: function (owner, exams, gradeId) {
+      var o = (owner && typeof owner === "object") ? owner : { title: owner };
+      return saveExamSet({ kind: "unit", id: o.id || null, title: o.title, gradeId: gradeId }, exams);
+    },
+
+    /* --- مذكرات كمصدر (PDF) ---
+       المدرس بيرفع مذكرة على درس أو وحدة. النص بيتقرا في المتصفح وبيتخزن
+       هنا، والأسئلة المفصولة بتحفظ مع إجاباتها — والطالب بياخد الأسئلة بس
+       من دالة آمنة (get_lesson_sources). */
+    listSources: function (owner) {
+      var col = owner.kind === "unit" ? "unit_id" : "lesson_id";
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "created_at.asc" };
+        p[col] = "eq." + owner.id;
+        return select("lesson_sources", p).then(function (r) { return r || []; });
+      }
+      if (!Array.isArray(demo.db.sources)) demo.db.sources = [];
+      return Promise.resolve(demo.db.sources.filter(function (x) { return x[col] === owner.id; }));
+    },
+    saveSource: function (row) {
+      if (LIVE && !DEMO_ONLY) return insert("lesson_sources", row);
+      if (!Array.isArray(demo.db.sources)) demo.db.sources = [];
+      var r = Object.assign({ id: nid(), created_at: new Date().toISOString(), status: "new" }, row);
+      demo.db.sources.push(r);
+      demoSave();
+      return Promise.resolve(r);
+    },
+    updateSource: function (id, row) {
+      if (LIVE && !DEMO_ONLY) return patch("lesson_sources", id, row);
+      var list = demo.db.sources || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === id) { list[i] = Object.assign({}, list[i], row); demoSave(); return Promise.resolve(list[i]); }
+      }
+      return Promise.reject(new Error("المذكرة مش موجودة"));
+    },
+    deleteSource: function (id) {
+      if (LIVE && !DEMO_ONLY) return del("lesson_sources", id);
+      demo.db.sources = (demo.db.sources || []).filter(function (x) { return x.id !== id; });
+      demoSave();
+      return Promise.resolve();
+    },
+    /* الوسم بيحصل في دالة الحافة stamp (pdf-lib) — الأصل ما بيتغيّرش */
+    stampPdf: function (path, mark, footer, opacity) {
+      if (!LIVE || DEMO_ONLY) return Promise.reject(new Error("الوسم بيشتغل بعد ربط Supabase ونشر دالة stamp"));
+      return ensureToken().then(function (token) {
+        return fetchJSON(BASE + "/functions/v1/stamp", {
+          method: "POST",
+          headers: { apikey: ANON, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "stamp", path: path, mark: mark, footer: footer, opacity: opacity })
+        }, 120000);
+      });
+    },
+    /* أسئلة المذكرة للطالب: نص السؤال بس، من غير إجابات */
+    publicLessonSources: function (lessonId) {
+      if (LIVE && !DEMO_ONLY) return rpc("get_lesson_sources", { p_lesson_id: lessonId });
+      return Promise.resolve((demo.db.sources || [])
+        .filter(function (x) { return x.lesson_id === lessonId && x.is_published && Array.isArray(x.questions) && x.questions.length; })
+        .map(function (x) {
+          return {
+            id: x.id, title: x.title, page_count: x.page_count || null,
+            questions: x.questions.map(function (q) { return { text: q.text }; })
+          };
+        }));
+    },
+
+    /* إضافة أسئلة لامتحان مرة واحدة — يا كلها بتتضاف يا مفيش حاجة */
+    addQuestions: function (quizId, rows) {
+      var list = rows || [];
+      if (!list.length) return Promise.resolve(0);
+      if (LIVE && !DEMO_ONLY) {
+        return rpc("add_questions", { p_quiz_id: quizId, p_rows: list }).then(function (r) {
+          return (r && r.added) || 0;
+        }).catch(function (e) {
+          var msg = String((e && e.message) || "") + " " + String((e && e.data && e.data.message) || "");
+          if (!/could not find the function|PGRST202|does not exist|find the function/i.test(msg)) throw e;
+          var chain = Promise.resolve(), n = 0;
+          list.forEach(function (row) {
+            chain = chain.then(function () {
+              return insert("questions", Object.assign({ quiz_id: quizId }, row)).then(function () { n++; });
+            });
+          });
+          return chain.then(function () { return n; });
+        });
+      }
+      demoLoadQuiet();
+      var base = demo.db.questions.filter(function (q) { return q.quiz_id === quizId; }).length;
+      list.forEach(function (row, i) {
+        demo.db.questions.push(Object.assign({
+          id: nid(), quiz_id: quizId, position: base + i + 1, created_at: new Date().toISOString()
+        }, row));
+      });
+      demoSave();
+      return Promise.resolve(list.length);
+    },
+
+    /* --- المرحلة ٢: نتائج وتقارير وواجب ---
+       my_results بترجّع نتيجة الطالب مع اسم الامتحان والدرس وحالة المراجعة
+       في نداء واحد، بدل ما الصفحة تجيب امتحانات كل الدروس عشان تعرف الأسماء. */
+    myResults: function () {
+      if (LIVE && !DEMO_ONLY) {
+        return rpc("my_results").catch(function (e) {
+          var m = String((e && e.message) || "") + " " + String((e && e.data && e.data.message) || "");
+          if (/could not find the function|PGRST202|find the function/i.test(m)) {
+            throw new Error("صفحة النتايج محتاجة ملف supabase/upgrade-stage2.sql يتشغّل في Supabase الأول");
+          }
+          throw e;
+        });
+      }
+      demoLoadQuiet();
+      var st = demo.session && demo.session.student_id;
+      if (!st) return Promise.resolve([]);
+      return Promise.resolve((demo.db.attempts || []).filter(function (a) { return a.student_id === st; })
+        .map(function (a) {
+          var q = (demo.db.quizzes || []).filter(function (x) { return x.id === a.quiz_id; })[0] || {};
+          var l = (demo.db.lessons || []).filter(function (x) { return x.id === a.lesson_id; })[0] || {};
+          var un = (demo.db.units || []).filter(function (x) { return x.id === (a.unit_id || l.unit_id); })[0] || {};
+          return {
+            attempt_id: a.id, quiz_id: a.quiz_id,
+            quiz_title: q.title || "امتحان",
+            lesson_title: l.title || "", unit_title: un.title || "",
+            created_at: a.created_at,
+            points: a.points != null ? a.points : (a.correct || 0),
+            points_total: a.points_total != null ? a.points_total : (a.total || 0),
+            review_points: a.review_points != null ? a.review_points : null,
+            needs_review: !!a.needs_review, reviewed_at: a.reviewed_at || null,
+            pass_mark: q.pass_mark != null ? q.pass_mark : null,
+            max_attempts: q.max_attempts != null ? q.max_attempts : null
+          };
+        }).sort(function (x, y) { return String(y.created_at).localeCompare(String(x.created_at)); }));
+    },
+
+    /* محاولات امتحان واحد — للمدرس (تقارير سؤال بسؤال وتصحيح دفعات) */
+    attemptsForQuiz: function (quizId) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("quiz_attempts", { quiz_id: "eq." + quizId, order: "created_at.desc" }).then(function (r) { return r || []; });
+      }
+      return Promise.resolve((demo.db.attempts || []).filter(function (a) { return a.quiz_id === quizId; }));
+    },
+    /* محاولات الطالب في امتحان واحد — للطالب (حد المحاولات) */
+    myAttemptsFor: function (quizId) {
+      if (LIVE && !DEMO_ONLY) {
+        return select("quiz_attempts", { quiz_id: "eq." + quizId, order: "created_at.desc" }).then(function (r) { return r || []; });
+      }
+      var st = demo.session && demo.session.student_id;
+      return Promise.resolve((demo.db.attempts || []).filter(function (a) {
+        return a.quiz_id === quizId && a.student_id === st;
+      }).sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); }));
+    },
+    /* كل امتحانات المنصة — لتقارير المدرس */
+    listAllQuizzes: function () {
+      if (LIVE && !DEMO_ONLY) return select("quizzes", { order: "created_at.desc" }).then(function (r) { return r || []; });
+      demoLoadQuiet();
+      return Promise.resolve(demo.db.quizzes || []);
+    },
+
+    /* --- الواجب --- */
+    listHomework: function (owner) {
+      var col = owner && owner.kind === "unit" ? "unit_id" : "lesson_id";
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "due_at.asc" };
+        p[col] = "eq." + owner.id;
+        return select("homework", p).then(function (r) { return r || []; });
+      }
+      demoLoadQuiet();
+      if (!Array.isArray(demo.db.homework)) demo.db.homework = [];
+      return Promise.resolve(demo.db.homework.filter(function (h) { return h[col] === owner.id; })
+        .sort(function (a, b) { return String(a.due_at).localeCompare(String(b.due_at)); }));
+    },
+    /* واجب الطالب: كل الواجب المنشور على دروس/وحدات صفه */
+    listMyHomework: function () {
+      if (LIVE && !DEMO_ONLY) {
+        return select("homework", { is_published: "eq.true", order: "due_at.asc" }).then(function (r) { return r || []; });
+      }
+      demoLoadQuiet();
+      var st = demoWho();
+      if (st.kind !== "student" && st.kind !== "parent") return Promise.resolve([]);
+      var gradeId = st.grade_id;
+      var lessons = (demo.db.lessons || []).filter(function (l) {
+        var u = (demo.db.units || []).filter(function (x) { return x.id === l.unit_id; })[0];
+        return u && u.grade_id === gradeId;
+      }).map(function (l) { return l.id; });
+      var units = (demo.db.units || []).filter(function (u) { return u.grade_id === gradeId; }).map(function (u) { return u.id; });
+      return Promise.resolve((demo.db.homework || []).filter(function (h) {
+        if (h.is_published === false) return false;
+        return (h.lesson_id && lessons.indexOf(h.lesson_id) > -1) || (h.unit_id && units.indexOf(h.unit_id) > -1);
+      }).sort(function (a, b) { return String(a.due_at).localeCompare(String(b.due_at)); }));
+    },
+    saveHomework: function (row) {
+      if (LIVE && !DEMO_ONLY) return insert("homework", row);
+      demoLoadQuiet();
+      if (!Array.isArray(demo.db.homework)) demo.db.homework = [];
+      var r = Object.assign({ id: nid(), is_published: true, created_at: new Date().toISOString() }, row);
+      demo.db.homework.push(r);
+      demoSave();
+      return Promise.resolve(r);
+    },
+    deleteHomework: function (id) {
+      if (LIVE && !DEMO_ONLY) return del("homework", id);
+      demo.db.homework = (demo.db.homework || []).filter(function (h) { return h.id !== id; });
+      demoSave();
+      return Promise.resolve();
+    },
+
+    /* --- الشهادات --- */
+    listCertificates: function (studentId) {
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "created_at.desc", limit: "60" };
+        if (studentId) p.student_id = "eq." + studentId;
+        return select("certificates", p).then(function (r) { return r || []; });
+      }
+      return Promise.resolve((demo.db.certificates || []).filter(function (c) {
+        return !studentId || c.student_id === studentId;
+      }).slice().sort(function (a, b) {
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      }).slice(0, 60));
+    },
+    saveCertificate: function (row) {
+      if (LIVE && !DEMO_ONLY) return insert("certificates", row);
+      if (!Array.isArray(demo.db.certificates)) demo.db.certificates = [];
+      var r = Object.assign({ id: nid(), created_at: new Date().toISOString() }, row);
+      demo.db.certificates.unshift(r);
+      demoSave();
+      return Promise.resolve(r);
+    },
+    deleteCertificate: function (id) {
+      if (LIVE && !DEMO_ONLY) return del("certificates", id);
+      demo.db.certificates = (demo.db.certificates || []).filter(function (c) { return c.id !== id; });
+      demoSave();
+      return Promise.resolve();
+    },
+
+    /* أسئلة مذكرة الوحدة للطالب: نص السؤال بس، من غير إجابات */
+    publicUnitSources: function (unitId) {
+      if (LIVE && !DEMO_ONLY) {
+        return rpc("get_unit_sources", { p_unit_id: unitId }).catch(function (e) {
+          var msg = String((e && e.message) || "") + " " + String((e && e.data && e.data.message) || "");
+          if (/could not find the function|PGRST202|does not exist|find the function/i.test(msg)) return [];
+          throw e;
+        });
+      }
+      return Promise.resolve((demo.db.sources || [])
+        .filter(function (x) { return x.unit_id === unitId && x.is_published && Array.isArray(x.questions) && x.questions.length; })
+        .map(function (x) {
+          return {
+            id: x.id, title: x.title, page_count: x.page_count || null,
+            questions: x.questions.map(function (q) { return { text: q.text }; })
+          };
+        }));
     },
 
     /* --- التخزين --- */
@@ -1729,6 +2413,284 @@
         if (!r || !r.signedURL) throw new Error("تعذّر تجهيز رابط الملف");
         return BASE + "/storage/v1" + r.signedURL;
       });
+    },
+
+    /* ================= المرحلة ٣ =================
+       بنك الأسئلة · سجل التغييرات · المدرس المساعد · النسخ الاحتياطي */
+
+    /* كل سؤال بيتحفظ في البنك تلقائي مع أي امتحان، وكمان لما المدرس
+       يستخدم بنك أسئلة قديم. لو جدول البنك لسه مش موجود (الترقية ما
+       اتشغلتش)، الحفظ بيفشل بهدوء والامتحان بيتحفظ عادي. */
+    bankSave: function (rows, meta) {
+      var m = meta || {};
+      var list = (rows || []).filter(function (r) { return r && r.question_text; }).map(function (r) {
+        var k = String(r.kind || r.type || "mcq").toLowerCase();
+        if (k === "truefalse" || k === "tf") k = "tf";
+        else if (k === "essay" || k === "short" || k === "long") k = "essay";
+        else if (k === "diagram" || k === "figure") k = "diagram";
+        else k = "mcq";
+        return {
+          grade_id: m.grade_id || r.grade_id || null,
+          lesson_id: m.lesson_id || r.lesson_id || null,
+          kind: k,
+          question_text: String(r.question_text || "").slice(0, 2000),
+          options: Array.isArray(r.options) ? r.options : [],
+          correct_index: Number(r.correct_index) || 0,
+          model_answer: r.model_answer || null,
+          keywords: Array.isArray(r.keywords) ? r.keywords : [],
+          requirements: Array.isArray(r.requirements) ? r.requirements : [],
+          figure_path: r.figure_path || null,
+          figure_caption: r.figure_caption || null,
+          source: m.source || r.source || "manual",
+          source_title: m.source_title || r.source_title || null
+        };
+      });
+      if (!list.length) return Promise.resolve(0);
+      var seen = {}, uniq = [];
+      list.forEach(function (r) {
+        var key = qNorm(r.question_text);
+        if (seen[key]) return;
+        seen[key] = 1; uniq.push(r);
+      });
+      if (LIVE && !DEMO_ONLY) {
+        var p = { select: "question_text", limit: "1000" };
+        if (m.lesson_id) p.lesson_id = "eq." + m.lesson_id;
+        else if (m.grade_id) p.grade_id = "eq." + m.grade_id;
+        return select("question_bank", p).catch(function () { return []; }).then(function (have) {
+          var known = {};
+          (have || []).forEach(function (x) { known[qNorm(x.question_text)] = 1; });
+          var fresh = uniq.filter(function (r) { return !known[qNorm(r.question_text)]; });
+          if (!fresh.length) return 0;
+          return rest("/question_bank", { method: "POST", body: fresh, prefer: "return=minimal" })
+            .then(function () { return fresh.length; })
+            .catch(function () { return 0; });
+        });
+      }
+      demoLoadQuiet();
+      var n = 0;
+      uniq.forEach(function (r) {
+        var dup = demo.db.bank.some(function (x) { return qNorm(x.question_text) === qNorm(r.question_text); });
+        if (dup) return;
+        demo.db.bank.push(Object.assign({ id: nid(), created_at: new Date().toISOString(), used_count: 0 }, r));
+        n++;
+      });
+      demoSave();
+      return Promise.resolve(n);
+    },
+
+    bankList: function (f) {
+      var o = f || {};
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "created_at.desc", limit: String(o.limit || 200) };
+        if (o.grade_id) p.grade_id = "eq." + o.grade_id;
+        if (o.lesson_id) p.lesson_id = "eq." + o.lesson_id;
+        if (o.kind) p.kind = "eq." + o.kind;
+        if (o.q) p.question_text = "ilike.*" + String(o.q).replace(/[*,()]/g, " ") + "*";
+        return select("question_bank", p).then(function (r) { return r || []; });
+      }
+      demoLoadQuiet();
+      var rows = demo.db.bank.slice();
+      if (o.grade_id) rows = rows.filter(function (x) { return x.grade_id === o.grade_id; });
+      if (o.lesson_id) rows = rows.filter(function (x) { return x.lesson_id === o.lesson_id; });
+      if (o.kind) rows = rows.filter(function (x) { return x.kind === o.kind; });
+      if (o.q) {
+        var q = qNorm(o.q);
+        rows = rows.filter(function (x) { return qNorm(x.question_text).indexOf(q) >= 0; });
+      }
+      rows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      return Promise.resolve(rows.slice(0, o.limit || 200));
+    },
+
+    bankDelete: function (id) {
+      if (LIVE && !DEMO_ONLY) return del("question_bank", id);
+      demoLoadQuiet();
+      demo.db.bank = demo.db.bank.filter(function (x) { return x.id !== id; });
+      demoSave();
+      return Promise.resolve();
+    },
+
+    /* عدّاد الاستخدام: عشان المدرس يعرف الأسئلة اللي اتستخدمت فعلاً */
+    bankUsed: function (ids) {
+      var list = (ids || []).filter(Boolean);
+      if (!list.length) return Promise.resolve();
+      if (LIVE && !DEMO_ONLY) {
+        return rpc("bank_mark_used", { p_ids: list }).catch(function () { return null; });
+      }
+      demoLoadQuiet();
+      demo.db.bank.forEach(function (x) {
+        if (list.indexOf(x.id) >= 0) x.used_count = (x.used_count || 0) + 1;
+      });
+      demoSave();
+      return Promise.resolve();
+    },
+
+    /* --- سجل التغييرات --- */
+    auditList: function (f) {
+      var o = f || {};
+      if (LIVE && !DEMO_ONLY) {
+        var p = { order: "at.desc", limit: String(o.limit || 200) };
+        if (o.table) p.table_name = "eq." + o.table;
+        if (o.action) p.action = "eq." + o.action;
+        return select("audit_log", p).then(function (r) { return r || []; });
+      }
+      demoLoadQuiet();
+      var rows = demo.db.audit.slice().sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+      if (o.table) rows = rows.filter(function (x) { return x.table_name === o.table; });
+      if (o.action) rows = rows.filter(function (x) { return x.action === o.action; });
+      if (o.q) {
+        var q = qNorm(o.q);
+        rows = rows.filter(function (x) { return qNorm(x.summary || "").indexOf(q) >= 0 || qNorm(x.actor || "").indexOf(q) >= 0; });
+      }
+      return Promise.resolve(rows.slice(0, o.limit || 200));
+    },
+    /* تسجيل حدث من المتصفح (للحاجات اللي مش ليها تريجر: زي تصحيح درجة) */
+    auditNote: function (action, table, rowId, summary) {
+      var row = {
+        actor: (session && session.user && session.user.email) || "teacher",
+        action: action || "note", table_name: table || "-",
+        row_id: rowId || null, summary: String(summary || "").slice(0, 300)
+      };
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/audit_log", { method: "POST", body: row, prefer: "return=minimal" }).catch(function () { return null; });
+      }
+      demoLoadQuiet();
+      demo.db.audit.unshift(Object.assign({ id: "au" + Date.now() + Math.floor(Math.random() * 1000), at: new Date().toISOString() }, row));
+      demoSave();
+      return Promise.resolve();
+    },
+
+    /* --- المدرس المساعد --- */
+    assistants: function () {
+      if (LIVE && !DEMO_ONLY) {
+        return select("teacher_assistants", { order: "created_at.asc" }).catch(function () { return []; });
+      }
+      demoLoadQuiet();
+      return Promise.resolve(demo.db.assistants.slice());
+    },
+    addAssistant: function (email, role, note) {
+      var row = { email: String(email || "").trim().toLowerCase(), role: role === "viewer" ? "viewer" : "assistant", note: note || null };
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email)) return Promise.reject(new Error("إيميل مش صحيح"));
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/teacher_assistants?on_conflict=email", {
+          method: "POST", body: row, prefer: "resolution=merge-duplicates,return=minimal"
+        });
+      }
+      demoLoadQuiet();
+      demo.db.assistants = demo.db.assistants.filter(function (x) { return x.email !== row.email; });
+      demo.db.assistants.push(Object.assign({ created_at: new Date().toISOString() }, row));
+      demoSave();
+      return Promise.resolve(row);
+    },
+    removeAssistant: function (email) {
+      var e = String(email || "").trim().toLowerCase();
+      if (LIVE && !DEMO_ONLY) {
+        return rest("/teacher_assistants?email=eq." + encodeURIComponent(e), { method: "DELETE" });
+      }
+      demoLoadQuiet();
+      demo.db.assistants = demo.db.assistants.filter(function (x) { return x.email !== e; });
+      demoSave();
+      return Promise.resolve();
+    },
+    /* مين اللي داخل: المالك ولا مساعد (لو الدور viewer يبقى قراءة بس) */
+    myRole: function () {
+      if (!LIVE || DEMO_ONLY) return Promise.resolve("owner");
+      return rpc("is_owner").then(function (v) {
+        if (v === true) return "owner";
+        return rpc("is_viewer").then(function (w) { return w === true ? "viewer" : "assistant"; })
+          .catch(function () { return "assistant"; });
+      }).catch(function () { return "owner"; });
+    },
+
+    /* --- النسخ الاحتياطي: تنزيل كل البيانات في ملف JSON ---
+       الأسماء دي هي أسماء الجداول الحقيقية في قاعدة البيانات (بالترتيب
+       الصح للاسترجاع: الأب قبل الابن عشان المفاتيح الأجنبية). */
+    BACKUP_TABLES: ["stages", "grades", "units", "lessons", "lesson_files", "quizzes", "questions",
+      "students", "lesson_views", "quiz_attempts", "subscription_requests", "grade_messages",
+      "grade_materials", "homework", "lesson_sources", "question_bank", "certificates", "site_settings"],
+    /* اسم الجدول الحقيقي ← اسمه في قاعدة المعاينة (اللي على الجهاز) */
+    BACKUP_DEMO: {
+      lesson_files: "files", lesson_views: "views", quiz_attempts: "attempts",
+      subscription_requests: "requests", grade_messages: "messages",
+      grade_materials: "materials", lesson_sources: "sources", site_settings: "settings"
+    },
+    backupExport: function (onProgress) {
+      var self = this;
+      var out = { format: "edu-backup-1", at: new Date().toISOString(), tables: {} };
+      if (!LIVE || DEMO_ONLY) {
+        demoLoadQuiet();
+        self.BACKUP_TABLES.forEach(function (t) {
+          var key = self.BACKUP_DEMO[t] || t;
+          out.tables[t] = (key === "settings" ? [demo.db.settings || {}] : (demo.db[key] || [])).slice();
+        });
+        return Promise.resolve(out);
+      }
+      var chain = Promise.resolve();
+      self.BACKUP_TABLES.forEach(function (t) {
+        chain = chain.then(function () {
+          if (onProgress) onProgress(t);
+          var all = [], page = 0;
+          function grab() {
+            return rest("/" + t + "?select=*&limit=1000&offset=" + (page * 1000), { headers: { "Range-Unit": "items", Range: (page * 1000) + "-" + (page * 1000 + 999) } })
+              .then(function (rows) {
+                rows = rows || [];
+                all = all.concat(rows);
+                if (rows.length < 1000 || page >= 30) return;
+                page++;
+                return grab();
+              });
+          }
+          return grab().then(function () { out.tables[t] = all; }).catch(function () { out.tables[t] = null; });
+        });
+      });
+      return chain.then(function () { return out; });
+    },
+
+    /* الاسترجاع: بيضيف الناقص بس (لو الصف موجود بنفس الـid مبيتغيّرش)،
+       يعني مستحيل يمسح أو يكتب فوق بيانات حالية. */
+    backupImport: function (data, onProgress) {
+      var self = this;
+      var src = (data && data.tables) || {};
+      var report = { added: 0, skipped: 0, failed: [] };
+      var order = self.BACKUP_TABLES.filter(function (t) { return t !== "site_settings"; });
+      /* site_settings صف واحد (id = 1) ومش بيتضاف بالـinsert العادي */
+
+      if (!LIVE || DEMO_ONLY) {
+        demoLoadQuiet();
+        order.forEach(function (t) {
+          var key = self.BACKUP_DEMO[t] || t;
+          if (key === "settings") { report.skipped += 1; return; }   /* الإعدادات مش بتترجع تلقائي */
+          if (!Array.isArray(demo.db[key])) demo.db[key] = [];
+          (src[t] || []).forEach(function (row) {
+            var has = demo.db[key].some(function (x) { return x.id === row.id; });
+            if (has) { report.skipped++; return; }
+            demo.db[key].push(row); report.added++;
+          });
+        });
+        demoSave();
+        return Promise.resolve(report);
+      }
+      var chain = Promise.resolve();
+      order.forEach(function (t) {
+        var rows = src[t];
+        if (!Array.isArray(rows) || !rows.length) return;
+        chain = chain.then(function () {
+          if (onProgress) onProgress(t);
+          var i = 0;
+          function batch() {
+            var slice = rows.slice(i, i + 200);
+            if (!slice.length) return Promise.resolve();
+            i += 200;
+            return rest("/" + t, { method: "POST", body: slice, prefer: "resolution=ignore-duplicates,return=minimal" })
+              .then(function () { report.added += slice.length; return batch(); })
+              .catch(function (e) {
+                report.failed.push(t + ": " + String((e && e.message) || e).slice(0, 120));
+                return batch();
+              });
+          }
+          return batch();
+        });
+      });
+      return chain.then(function () { return report; });
     },
 
     countLessons: function () {
@@ -1825,6 +2787,9 @@
     waNorm: waNorm,
     groupViews: groupViews,
     icon: icon,
+    qNorm: qNorm,
+    qAutoPoints: qAutoPoints,
+    qHits: qHits,
     forceDemo: forceDemo,
     applyTheme: applyTheme,
     applyBackground: applyBackground,
